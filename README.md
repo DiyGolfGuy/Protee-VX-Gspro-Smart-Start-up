@@ -2,7 +2,7 @@
 
 Hands-off startup for golf simulator bays. ProTee AutoStart watches the screen, clicks through the GSPro startup flow, and leaves the bay sitting at the practice range (or the GSPro main menu, if you prefer), ready for whoever walks in. No staff member has to log in, find the mouse, and start the sim every morning.
 
-> **Free, and built by people who run golf sim bays.** If ProTee AutoStart saves you time, the best way to say thanks is to check out our **golf sim control boxes** and other simulator gear at **[bacustomproducts.com](https://www.bacustomproducts.com)**. Those sales are what keep tools like this free.
+> **Free, and built by people who run golf sim bays.** If ProTee AutoStart saves you time, the best way to say thanks is to check out our **golf sim control boxes** and other simulator gear at **[bacustomproducts.com](https://www.bacustomproducts.com)**. Those sales are what keep tools like this free. You can also **[buy Bruce a coffee](https://www.bacustomproducts.com/coffee)**: a thank-you, not a donation, and it unlocks nothing.
 
 ## What it does
 
@@ -115,6 +115,8 @@ We build golf simulator hardware and software for facilities and home bays:
 ProTee AutoStart is free. If it helps your bay, please take a look at what else we make:
 
 **[www.bacustomproducts.com](https://www.bacustomproducts.com)**
+
+Or say thanks with a coffee: **[Buy Bruce a coffee](https://www.bacustomproducts.com/coffee)**. It is a voluntary thank-you paid to BA Custom Products LLC, a business. It is not a donation, it is not tax-deductible, and it buys and unlocks nothing: ProTee AutoStart stays free either way.
 
 ## License
 
