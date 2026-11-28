@@ -1,4 +1,4 @@
-# Shows a "Sponsor" button on the repo page. No donations - it points people
-# to BA Custom Products, where the golf sim control boxes and other simulator
-# gear that keep this tool free are sold.
-custom: ["https://www.bacustomproducts.com"]
+# Shows a "Sponsor" button on the repo page. Not donations. The first link is "Buy Bruce a coffee": a voluntary
+# thank-you paid to BA Custom Products LLC, a business (it buys and unlocks nothing). The second is the shop, where
+# the golf sim control boxes and other simulator gear that keep this tool free are sold.
+custom: ["https://www.bacustomproducts.com/coffee", "https://www.bacustomproducts.com"]
