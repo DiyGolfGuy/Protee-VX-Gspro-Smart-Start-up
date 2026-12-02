@@ -4,9 +4,9 @@
 ;@Ahk2Exe-SetCompanyName BA Custom Products
 ;@Ahk2Exe-SetCopyright (c) 2026 BA Custom Products
 ;@Ahk2Exe-SetOrigFilename ProTeeAutoStart.exe
-;@Ahk2Exe-SetVersion 2.2.4.0
+;@Ahk2Exe-SetVersion 2.3.0.0
 ; ============================================================================
-;  ProTee Auto-Start Sequencer  v2.2.4   (OCR / reads the screen)
+;  ProTee Auto-Start Sequencer  v2.3.0   (OCR / reads the screen)
 ;  BA Custom Products
 ; ----------------------------------------------------------------------------
 ;  Runs at sim-PC startup. Reads on-screen TEXT with the Windows built-in OCR
@@ -19,7 +19,13 @@
 ;    0. If a ProTee "Download Update" prompt is up -> click it, wait it out
 ;       (overall timer paused; if it stalls long past ~5 min, assume a UAC
 ;       prompt and alert someone to click Yes once).
-;    1. GSPro Configuration window  -> click Play!
+;    1. GSPro Configuration window  -> click Play!   (newer GSPro has none)
+;    1b. WAIT FOR CONNECTED: nothing is clicked in GSPro until the ProTee United
+;       VX connector says "Connected" (not "Waiting for LM to connect"). The
+;       first GSPro click brings GSPro to the front and drops that window behind
+;       it, where it stays open. Not Connected within 2 min -> close GSPro, the
+;       connector and ProTee Labs, start ProTee Labs again (it opens GSPro, just
+;       like at boot) and run the clicks once more; still not -> alert + stop.
 ;    2. GSPro main menu             -> click the PRACTICE tile
 ;    3. GSPro practice screen       -> click the PRACTICE RANGE tile
 ;                                      (the lower tile, NOT the big heading,
@@ -38,7 +44,9 @@
 ;       window with a click, park the cursor in the corner, and press A to reset
 ;       the aim -> exit.
 ;    - The "ProTee United VX" window (General/Debug, "Not Ready") is NEVER
-;      touched; it is left to fall behind.
+;      clicked. Its status label is read (asked of Windows first, read off the
+;      screen if Windows doesn't expose it) and it is left open behind GSPro.
+;      Only the restart in 1b closes it.
 ;    - ESC or Ctrl+Shift+D at any time during the sequence kills it instantly,
 ;      with or without the input lock. ESC is handled by a small watchdog copy
 ;      of this program, so it works even if AutoStart itself has frozen; the
@@ -120,10 +128,18 @@ global BannerMon         := "Auto"    ; banner monitor: Auto (follow GSPro), a n
 global StopAtMenu        := 0         ; 1 = end the sequence at the GSPro main menu instead of the practice range
 global LockInputWhileRunning := 0     ; 1 = physical mouse/keyboard locked while the sequence runs
 global FreezeKillSec     := 30        ; watchdog closes AutoStart if it stops responding this long
+global WaitConnected     := 1         ; 1 = no GSPro click until the ProTee United VX connector says Connected
+global ConnectWaitSec    := 120       ; how long to wait for Connected before restarting everything
+global ConnectRestarts   := 1         ; restarts allowed before giving up and alerting
 
 ; --- sequence state ---
 global playClicked := false, practiceClicked := false, rangeClicked := false
 global johnClicked := false, tries := 0, startTick := 0, pausedMs := 0
+global menuReady := false, dbgUpdLogged := false
+global connOk := false           ; the connector has said Connected this run
+global connWaitStart := 0        ; when the wait for Connected began (0 = not waiting yet)
+global connRestarts := 0         ; restarts done so far
+global connLastText := "", connLogs := 0
 global dbgRangeLogged := false
 global dbgMenuLogged := false
 global dbgFallbackLogged := false
@@ -361,11 +377,9 @@ ShowBannerOn(mon) {
 ; ===========================================================================
 RunSequence() {
     global
-    startTick := A_TickCount
-    pausedMs  := 0
-    playClicked := false, practiceClicked := false, rangeClicked := false
-    johnClicked := false, tries := 0, dbgRangeLogged := false, dbgMenuLogged := false
-    bannerShown := false, menuReady := false, dbgUpdLogged := false, dbgFallbackLogged := false, dbgPlayLogged := false
+    ResetSequenceState()
+    tries := 0, bannerShown := false
+    connRestarts := 0
     Hotkey, ^+d, KillCombo, On UseErrorLevel   ; Ctrl+Shift+D = instant kill, lock or no lock
     Log("=== Startup sequence started ===")
     if (!StartWatchdog())                      ; the watchdog owns ESC; if it could not start,
@@ -389,6 +403,8 @@ RunSequence() {
             ClickLineObj(upd)
             Log("Clicked Download Update")
             WaitOutUpdate()
+            if (connWaitStart)                 ; the update time doesn't count against the connector
+                connWaitStart := A_TickCount
             continue
         }
         ; Diagnostic: an update prompt is probably up but its button text didn't
@@ -424,9 +440,13 @@ RunSequence() {
                         continue
                     }
                 }
+                ; Play is a click on GSPro too: if the ProTee United VX window is
+                ; already open, hold it until that says Connected (ConnectorReady).
+                ; On older GSPro that window usually opens after Play - then Play goes.
+                playGo := cfg.found && ConnectorReady(full, true)
                 ; Ask Windows for the button position first - no reading involved,
                 ; so display scaling and unreadable button text cannot break it.
-                if (cfg.found) {
+                if (playGo) {
                     pc := FindPlayControl(cfg.win.hwnd)
                     if (pc.found) {
                         WinActivate, % "ahk_id " cfg.win.hwnd
@@ -438,7 +458,7 @@ RunSequence() {
                         continue
                     }
                 }
-                if (cfg.found && IsGSProConfig(cfg)) {
+                if (playGo && IsGSProConfig(cfg)) {
                     pl := FindPlay(cfg)
                     if (pl.found) {
                         ClickLineObj(pl), playClicked := true
@@ -447,7 +467,7 @@ RunSequence() {
                         continue
                     }
                 }
-                if (cfg.found && IsGSProConfig(full)) {
+                if (playGo && IsGSProConfig(full)) {
                     pl := FindPlay(full)
                     if (pl.found) {
                         LogFallback("Play!", cfg)
@@ -460,7 +480,7 @@ RunSequence() {
                 ; Last resort: the dialog is confirmed on screen but neither Windows
                 ; nor OCR gave us the button. Play sits ~70% across and ~93% down the
                 ; dialog; Quit is well to its right, so this stays clear of it.
-                if (cfg.found && IsGSProConfig(cfg) && (A_TickCount - startTick) > 25000) {
+                if (playGo && IsGSProConfig(cfg) && (A_TickCount - startTick) > 25000) {
                     WinActivate, % "ahk_id " cfg.win.hwnd
                     Sleep, 200
                     px := cfg.win.x + Round(cfg.win.w * 0.70)
@@ -471,8 +491,9 @@ RunSequence() {
                     Sleep, 1800
                     continue
                 }
-                ; One-shot diagnostic after 20s: say exactly why Play was not clicked.
-                if (!dbgPlayLogged && (A_TickCount - startTick) > 20000) {
+                ; One-shot diagnostic after 20s: say exactly why Play was not clicked
+                ; (not while it is only holding for the connector).
+                if (!dbgPlayLogged && (playGo || !cfg.found) && (A_TickCount - startTick) > 20000) {
                     dbgPlayLogged := true
                     d := "Play diagnostic: GSPro Configuration window " (cfg.found ? "FOUND" : "NOT FOUND")
                     if (cfg.found)
@@ -485,6 +506,10 @@ RunSequence() {
                     d .= "  text read INSIDE the window rect:`n" SubStr(cfg.text, 1, 500)
                     Log(d)
                 }
+            } else if (!practiceClicked && !ConnectorReady(full)) {
+                ; Holding: nothing is clicked in GSPro - PRACTICE, or the idle click in
+                ; Stop-at-menu mode - until the ProTee United VX connector says
+                ; Connected. That click drops the connector window behind GSPro.
             } else if (!practiceClicked) {
                 menu := ScanWin("gspro", "configuration")
                 if (menu.found && IsGSProMenu(menu)) {
@@ -552,6 +577,8 @@ RunSequence() {
         pt := ScanProTee()
         if (IsTroubleshootPopup(pt)) {
             DoConnectionFix()
+            if (connWaitStart)                 ; a fix in progress doesn't count against the connector
+                connWaitStart := A_TickCount
             Sleep, 500
             continue
         }
@@ -576,6 +603,327 @@ RunSequence() {
 
         Sleep, %ScanGapMs%
     }
+}
+
+; Everything a run (or a restart) starts from.
+ResetSequenceState() {
+    global
+    startTick := A_TickCount, pausedMs := 0
+    playClicked := false, practiceClicked := false, rangeClicked := false, menuReady := false
+    johnClicked := false, dbgRangeLogged := false, dbgMenuLogged := false
+    dbgUpdLogged := false, dbgFallbackLogged := false, dbgPlayLogged := false
+    connOk := false, connWaitStart := 0, connLastText := "", connLogs := 0
+}
+
+
+; ===========================================================================
+;  WAIT FOR CONNECTED - the ProTee United VX connector window shows "Waiting
+;  for LM to connect" until ProTee Labs links up, then "Connected". Nothing is
+;  clicked in GSPro before that: the first GSPro click brings GSPro to the front
+;  and drops the connector window behind it, where it stays open. If it hasn't
+;  said Connected within ConnectWaitSec, GSPro, the connector and ProTee Labs are
+;  closed and started again (ConnectRestarts times); after that -> alert + stop.
+;  The red "Not Ready" button is ignored: it stays red until a ball is down.
+; ===========================================================================
+ConnectorReady(full, atPlay := false) {
+    global WaitConnected, ConnectWaitSec, ConnectRestarts
+    global connOk, connWaitStart, connRestarts, connLastText, connLogs
+    if (!WaitConnected || connOk)
+        return true
+    ws := (ConnectWaitSec + 0 >= 20) ? ConnectWaitSec + 0 : 120       ; a blank or odd entry in Setup -> 120
+    cs := ConnectorStatus()
+    if (cs.connected) {
+        connOk := true
+        Log("ProTee United VX says Connected" (connWaitStart ? " after " (A_TickCount - connWaitStart) // 1000 " s" : "")
+          . " (read from " cs.via ") - going on with GSPro.")
+        return true
+    }
+    if (atPlay && !cs.window)
+        return true                        ; older GSPro: the connector opens after Play
+    desc := ConnectorDesc(cs)
+    if (!connWaitStart) {
+        ; Start the clock once there is something to wait on: the connector window,
+        ; or the GSPro main menu (GSPro still loading doesn't count).
+        if (!cs.window && !(GSProWindowOpen() && IsGSProMenu(full)))
+            return false
+        connWaitStart := A_TickCount, connLastText := desc
+        RememberProTeePath(SimApps())
+        Log("Waiting for the ProTee United VX connector to say Connected before clicking anything in GSPro"
+          . " (up to " ws " s). It says: " desc)
+    } else if (desc != connLastText) {
+        connLastText := desc
+        if (++connLogs <= 8)
+            Log("ProTee United VX now says: " desc)
+    }
+    if (A_TickCount - connWaitStart < ws * 1000)
+        return false
+    if (connRestarts < ConnectRestarts) {
+        connRestarts++
+        Log("ProTee United VX did not say Connected within " ws " s (it says: " desc ")."
+          . " Restart " connRestarts " of " ConnectRestarts ": closing GSPro, the connector and ProTee Labs, then starting ProTee Labs again.")
+        RestartSimApps()
+        return false
+    }
+    Alert("ProTee United VX never said Connected" (ConnectRestarts > 0 ? ", even after a restart" : "") " - bay needs a look")
+    ExitApp
+}
+
+ConnectorDesc(cs) {
+    if (!cs.window)
+        return "(its window is not open)"
+    if (cs.text = "")
+        return "(nothing readable - the window may be covered)"
+    return """" cs.text """"
+}
+
+; Read the connector's status. Asked of Windows first: the label is a real window
+; control, so this works even with GSPro on top of it. If Windows doesn't expose
+; it, the window is read off the screen instead.
+ConnectorStatus() {
+    r := {window: false, connected: false, text: "", via: "", hwnd: 0}
+    cw := WinRectByTitle("protee united")
+    if (!cw.found)
+        return r
+    r.window := true, r.hwnd := cw.hwnd
+    lb := ConnectorLabel(cw.hwnd)
+    if (lb.found) {
+        r.connected := lb.connected, r.text := lb.text, r.via := "its status label"
+        return r
+    }
+    ; Read at double size - the status text is small and grey. Trusted only when
+    ; the read shows the connector's own buttons, so GSPro sitting on top of the
+    ; window can never pass for it.
+    sc := (cw.w * 2 <= 4000 && cw.h * 2 <= 4000) ? 2 : 1
+    o := OcrRegion(cw.x, cw.y, cw.w, cw.h, sc)
+    lc := LowerStr(o.text)
+    if (!InStr(lc, "clear settings") && !InStr(lc, "launch advanced"))
+        return r
+    r.via := "the screen"
+    for i, ln in o.lines {
+        ws := ln.words
+        for j, w in ws {
+            if (NormWord(w.text) = "connected" && !(j > 1 && NormWord(ws[j - 1].text) = "not")) {
+                r.connected := true, r.text := "Connected"
+                return r
+            }
+        }
+    }
+    if (InStr(lc, "waiting for"))
+        r.text := "Waiting for LM to connect"
+    return r
+}
+
+; The connector window's status label: exactly "Connected", or a not-yet text
+; ("Waiting for LM to connect", "Connecting...", "Disconnected"). Short labels
+; only, so a log box that mentions "connected" can never count. A label on the
+; visible page wins over one on a hidden tab.
+ConnectorLabel(hwnd) {
+    hidden := {found: false}
+    WinGet, cl, ControlList, ahk_id %hwnd%
+    Loop, Parse, cl, `n
+    {
+        ctl := A_LoopField
+        if (ctl = "")
+            continue
+        ControlGetText, txt, %ctl%, ahk_id %hwnd%
+        t := LowerStr(Trim(txt, " `t`r`n.!"))
+        if (t = "" || StrLen(t) > 40)
+            continue
+        if (t = "connected")
+            ok := true
+        else if (InStr(t, "waiting for") || InStr(t, "to connect") || InStr(t, "connecting")
+              || InStr(t, "disconnected") || InStr(t, "not connected"))
+            ok := false
+        else
+            continue
+        ControlGet, ch, Hwnd,, %ctl%, ahk_id %hwnd%
+        r := {found: true, connected: ok, text: Trim(txt), ctl: ctl}
+        if (ch && DllCall("IsWindowVisible", "Ptr", ch))
+            return r
+        if (!hidden.found)
+            hidden := r
+    }
+    return hidden
+}
+
+; Close GSPro, the ProTee United VX connector and ProTee Labs, then start ProTee
+; Labs again - it opens GSPro, just like at boot - and run the clicks from the
+; top. The launch monitor itself is left alone.
+RestartSimApps() {
+    apps := SimApps()
+    RememberProTeePath(apps)
+    protee := (apps.protee != "") ? apps.protee : SavedPath("ProTeeLabsPath")
+    if (protee = "") {                     ; can't start it again -> leave everything as it is
+        Alert("ProTee United VX did not connect and AutoStart can't find ProTee Labs to restart it - bay needs a look")
+        ExitApp
+    }
+    left := CloseSimApps(apps)
+    if (left.protee) {
+        Alert("ProTee United VX did not connect and AutoStart could not close ProTee Labs to restart it - bay needs a look")
+        ExitApp
+    }
+    Sleep, 3000
+    LaunchProgram(protee)
+    Log("Restart: started ProTee Labs again (" protee ") - it opens GSPro.")
+    ResetSequenceState()
+}
+
+; Ask each program to close (GSPro first, ProTee Labs last), give them 8 s, then
+; end whatever is still running. Returns what could not be closed.
+CloseSimApps(apps) {
+    asked := ""
+    for i, role in ["GSPro", "ProTee United VX", "ProTee Labs"] {
+        for j, p in apps.list {
+            if (!p.roles.HasKey(role) || p.asked)
+                continue
+            p.asked := true
+            for k, id in p.wins
+                WinClose, ahk_id %id%
+            asked .= (asked = "" ? "" : ", ") role " (" p.exe ")"
+        }
+    }
+    Log("Restart: closing " (asked = "" ? "nothing - none of them is running" : asked) ".")
+    t0 := A_TickCount
+    while (A_TickCount - t0 < 8000 && SimAppsAlive(apps))
+        Sleep, 500
+    for j, p in apps.list {
+        Process, Exist, % p.pid
+        if (ErrorLevel)
+            Process, Close, % p.pid
+    }
+    t0 := A_TickCount
+    while (A_TickCount - t0 < 5000 && SimAppsAlive(apps))
+        Sleep, 500
+    res := {protee: false, names: ""}
+    for j, p in apps.list {
+        Process, Exist, % p.pid
+        if (!ErrorLevel)
+            continue
+        for role in p.roles {
+            res.names .= (res.names = "" ? "" : ", ") role
+            if (role = "ProTee Labs")
+                res.protee := true
+        }
+    }
+    if (res.names != "")
+        Log("Restart: could not close " res.names " - it may be running as administrator.")
+    return res
+}
+
+SimAppsAlive(apps) {
+    for j, p in apps.list {
+        Process, Exist, % p.pid
+        if (ErrorLevel)
+            return true
+    }
+    return false
+}
+
+; The programs a restart closes and reopens, found by their window titles:
+; GSPro (main and Configuration windows), the ProTee United VX connector and
+; ProTee Labs. Never a browser, Explorer or an AutoHotkey program (this one
+; included), whatever its window says. Also works out where ProTee Labs lives,
+; so it can be started again.
+SimApps() {
+    me := DllCall("GetCurrentProcessId")
+    apps := {list: [], byPid: {}, protee: ""}
+    dhw := A_DetectHiddenWindows
+    Loop, 2 {
+        visible := (A_Index = 1)                   ; pass 1: on-screen windows; pass 2: hidden ones too
+        DetectHiddenWindows, % visible ? "Off" : "On"
+        WinGet, ids, List
+        Loop, %ids% {
+            id := ids%A_Index%
+            WinGetTitle, t, ahk_id %id%
+            if (t = "")
+                continue
+            WinGet, pid, PID, ahk_id %id%
+            if (!pid || pid = me)
+                continue
+            path := ProcessPathOf(pid)
+            if (path = "")
+                WinGet, path, ProcessPath, ahk_id %id%
+            SplitPath, path, exe
+            if (exe = "")
+                WinGet, exe, ProcessName, ahk_id %id%
+            role := SimRole(t, exe)
+            if (role = "")
+                continue
+            if (!apps.byPid.HasKey(pid)) {
+                apps.byPid[pid] := {pid: pid, exe: exe, path: path, roles: {}, wins: [], asked: false}
+                apps.list.Push(apps.byPid[pid])
+            }
+            p := apps.byPid[pid]
+            if (!p.roles.HasKey(role))
+                p.roles[role] := visible
+            if (visible)
+                p.wins.Push(id)
+        }
+    }
+    DetectHiddenWindows, %dhw%
+    ; Where ProTee Labs lives: preferably the program showing its window, and never
+    ; the connector's own program (unless they are one and the same program).
+    for pass, want in [{vis: true, noConn: true}, {vis: false, noConn: true}, {vis: false, noConn: false}] {
+        for j, p in apps.list {
+            if (p.path = "")
+                continue
+            if (apps.protee = "" && p.roles.HasKey("ProTee Labs") && (!want.vis || p.roles["ProTee Labs"])
+                && !(want.noConn && p.roles.HasKey("ProTee United VX")))
+                apps.protee := p.path
+        }
+    }
+    return apps
+}
+
+SimRole(title, exe) {
+    t := LowerStr(Trim(title)), e := LowerStr(exe)
+    if (RegExMatch(e, "^(chrome|msedge|firefox|opera|brave|iexplore|explorer|notepad.*|wordpad|code|autohotkey.*|proteeautostart.*)\.exe$"))
+        return ""
+    if (InStr(t, "protee united"))
+        return "ProTee United VX"
+    if (SubStr(t, 1, 6) = "protee" && !InStr(t, "auto"))
+        return "ProTee Labs"
+    if (t = "gspro" || t = "gspro configuration" || (SubStr(t, 1, 5) = "gspro" && InStr(e, "gspro")))
+        return "GSPro"
+    return ""
+}
+
+; Full path of a running program, readable even when it runs as administrator.
+ProcessPathOf(pid) {
+    h := DllCall("OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")   ; PROCESS_QUERY_LIMITED_INFORMATION
+    if (!h)
+        return ""
+    VarSetCapacity(buf, 1040, 0)
+    n := 520
+    ok := DllCall("QueryFullProcessImageName", "Ptr", h, "UInt", 0, "Str", buf, "UInt*", n)
+    DllCall("CloseHandle", "Ptr", h)
+    VarSetCapacity(buf, -1)
+    return ok ? buf : ""
+}
+
+; ProTee Labs' location is kept in settings.ini, so a restart can start it even
+; if it had already closed by then.
+RememberProTeePath(apps) {
+    global IniFile
+    if (apps.protee = "")
+        return
+    IniRead, old, %IniFile%, Detected, ProTeeLabsPath, %A_Space%
+    if (old != apps.protee)
+        IniWrite, % apps.protee, %IniFile%, Detected, ProTeeLabsPath
+}
+
+SavedPath(key) {
+    global IniFile
+    IniRead, v, %IniFile%, Detected, %key%, %A_Space%
+    return (v != "" && v != "ERROR" && FileExist(v)) ? v : ""
+}
+
+; Start a program without waiting on it. Goes through cmd's START, so a Windows
+; permission prompt for that program can never hold AutoStart up.
+LaunchProgram(path) {
+    SplitPath, path,, dir
+    Run, %ComSpec% /c start "" /D "%dir%" "%path%", %dir%, Hide UseErrorLevel
+    return (ErrorLevel != "ERROR")
 }
 
 
@@ -1137,7 +1485,9 @@ FindProTeeWindow() {
 }
 
 ; OCR a screen rectangle; returned coordinates are absolute screen coords.
-OcrRegion(x, y, w, h) {
+; scale > 1 reads an enlarged copy (for small text); coordinates still come back
+; in real screen pixels.
+OcrRegion(x, y, w, h, scale := 1) {
     global hBanner, gBannerCloaked, gBannerVisible
     o := {lines: [], text: ""}
     if (w <= 0 || h <= 0)
@@ -1150,16 +1500,20 @@ OcrRegion(x, y, w, h) {
         hid := true
         Sleep, 60
     }
-    hbm := HBitmapFromScreen(x, y, w, h)
+    hbm := (scale > 1) ? HBitmapFromScreenScaled(x, y, w, h, scale) : HBitmapFromScreen(x, y, w, h)
     if (hid)
         Gui, Banner:Show, NoActivate
     stream := HBitmapToRandomAccessStream(hbm)
     DllCall("DeleteObject", "Ptr", hbm)
     res := ocr_words(stream)
     for i, ln in res.lines {
+        if (scale > 1)
+            ln.x := Round(ln.x / scale), ln.y := Round(ln.y / scale), ln.w := Round(ln.w / scale), ln.h := Round(ln.h / scale)
         ln.x += x
         ln.y += y
         for j, w in ln.words {
+            if (scale > 1)
+                w.x := Round(w.x / scale), w.y := Round(w.y / scale), w.w := Round(w.w / scale), w.h := Round(w.h / scale)
             w.x += x
             w.y += y
         }
@@ -1344,6 +1698,26 @@ FindPlayControl(hwnd) {
 }
 
 ; List a dialog's controls and their captions, for the log.
+; The connector window's labels that have words (the many 0.0 number boxes are
+; skipped), for Test Screen Read.
+ConnectorLabelList(hwnd) {
+    out := "", n := 0
+    WinGet, cl, ControlList, ahk_id %hwnd%
+    Loop, Parse, cl, `n
+    {
+        if (A_LoopField = "")
+            continue
+        ControlGetText, t, %A_LoopField%, ahk_id %hwnd%
+        t := Trim(t)
+        if (t = "" || RegExMatch(t, "^[\d.,\s+-]+$"))
+            continue
+        if (++n > 30)
+            break
+        out .= "    [" SubStr(t, 1, 40) "]`n"
+    }
+    return (out = "" ? "    (none - Windows does not expose them; the screen read is used)`n" : out)
+}
+
 DumpControls(hwnd) {
     out := ""
     if (!hwnd)
@@ -1524,6 +1898,8 @@ ShowGUI:
     Gui, Main:Add, Edit, x+6 yp-3 w60 vOnSec, %OnSec%
     Gui, Main:Add, Text, xm+10 y+6 w170, Wait for reconnect:
     Gui, Main:Add, Edit, x+6 yp-3 w60 vReconnectWaitSec, %ReconnectWaitSec%
+    Gui, Main:Add, Text, xm+10 y+6 w170, Wait for Connected:
+    Gui, Main:Add, Edit, x+6 yp-3 w60 vConnectWaitSec, %ConnectWaitSec%
     Gui, Main:Add, Text, xm+10 y+6 w170, Overall timeout:
     Gui, Main:Add, Edit, x+6 yp-3 w60 vOverallTimeoutSec, %OverallTimeoutSec%
     Gui, Main:Add, Text, xm+10 y+6 w170, Pre-click pause (ms):
@@ -1535,7 +1911,8 @@ ShowGUI:
     Gui, Main:Add, Text, xm y+12 w380, Banner display monitor (Auto follows GSPro; or a number like 1 or 2; or Off):
     Gui, Main:Add, Edit, xm y+4 vBannerMon w240, %BannerMon%
 
-    Gui, Main:Add, Checkbox, xm y+12 vStopAtMenu Checked%StopAtMenu%, Stop at the GSPro main menu (don't open the practice range)
+    Gui, Main:Add, Checkbox, xm y+12 w380 vWaitConnected Checked%WaitConnected%, Wait for the ProTee United VX window to say Connected before clicking GSPro (if it doesn't in time, close and reopen GSPro and ProTee once)
+    Gui, Main:Add, Checkbox, xm y+8 vStopAtMenu Checked%StopAtMenu%, Stop at the GSPro main menu (don't open the practice range)
     Gui, Main:Add, Checkbox, xm y+8 w380 vLockInputWhileRunning Checked%LockInputWhileRunning%, Pause the mouse and keyboard while it runs (its own clicks still work; ESC or Ctrl+Shift+D stops it)
 
     Gui, Main:Add, Button, xm y+16 w160 gBtnTestRead, Test Screen Read
@@ -1622,9 +1999,32 @@ BtnTestRead:
     }
 
     scan := ScanScreen()
+    cs := ConnectorStatus()
+    apps := SimApps()
+    RememberProTeePath(apps)
     Gui, Main:Show
 
-    report := "OPEN WINDOW TITLES:`n" titles "`nTARGETS:`n"
+    report := "PROTEE UNITED VX WINDOW:`n"
+    if (!cs.window) {
+        report .= "  not open`n"
+    } else {
+        report .= "  says: " (cs.text != "" ? cs.text : "(nothing readable)") "  - read from " (cs.via != "" ? cs.via : "nothing")
+        report .= "`n  counts as Connected: " (cs.connected ? "YES - GSPro clicks would go ahead" : "no - GSPro clicks would wait") "`n"
+        report .= "  labels Windows reports in it:`n" ConnectorLabelList(cs.hwnd)
+    }
+    report .= "`nA RESTART WOULD CLOSE THESE AND START PROTEE LABS AGAIN:`n"
+    for j, p in apps.list {
+        rl := ""
+        for role in p.roles
+            rl .= (rl = "" ? "" : " + ") role
+        report .= "  " rl ": " (p.path != "" ? p.path : p.exe) "`n"
+    }
+    if (!apps.list.Length())
+        report .= "  (none of GSPro / ProTee United VX / ProTee Labs is open)`n"
+    sp := SavedPath("ProTeeLabsPath")
+    report .= "  ProTee Labs is started from: " (sp != "" ? sp : "(not known yet - open ProTee Labs and run this again)") "`n"
+
+    report .= "`nOPEN WINDOW TITLES:`n" titles "`nTARGETS:`n"
     targets := ["play!", "practice", "practice range", "on course practice", "try connection", "close", "close settings", "finding ball", "ready for shot", "not connected", "failed to connect", "download update"]
     for i, tg in targets {
         r := FindLine(scan, tg)
@@ -1681,6 +2081,15 @@ LoadSettings() {
     IniRead, StopAtMenu,        %IniFile%, Options, StopAtMenu,     0
     IniRead, LockInputWhileRunning, %IniFile%, Options, LockInput,  0
     IniRead, FreezeKillSec,     %IniFile%, Options, FreezeKillSec,  30
+    IniRead, WaitConnected,     %IniFile%, Options, WaitConnected,  1
+    IniRead, ConnectWaitSec,    %IniFile%, Timing, ConnectWaitSec,  120
+    IniRead, ConnectRestarts,   %IniFile%, Recovery, ConnectRestarts, 1
+    if ConnectWaitSec is not integer
+        ConnectWaitSec := 120
+    if (ConnectWaitSec < 20)
+        ConnectWaitSec := 20
+    if ConnectRestarts is not integer
+        ConnectRestarts := 1
     for i, v in ["ShellyIP", "ShellyGen", "ProfileName", "ProTeeTitle", "AlertURL"]
         if (%v% = "ERROR")
             %v% := ""
@@ -1704,6 +2113,9 @@ WriteAllSettings() {
     IniWrite, %StopAtMenu%,        %IniFile%, Options, StopAtMenu
     IniWrite, %LockInputWhileRunning%, %IniFile%, Options, LockInput
     IniWrite, %FreezeKillSec%,     %IniFile%, Options, FreezeKillSec
+    IniWrite, %WaitConnected%,     %IniFile%, Options, WaitConnected
+    IniWrite, %ConnectWaitSec%,    %IniFile%, Timing, ConnectWaitSec
+    IniWrite, %ConnectRestarts%,   %IniFile%, Recovery, ConnectRestarts
     IniWrite, 1,                   %IniFile%, State, Configured
 }
 
@@ -1718,6 +2130,21 @@ HBitmapFromScreen(X, Y, W, H) {
     DllCall("SelectObject", "Ptr", PDC, "Ptr", HBM)
     DllCall("BitBlt", "Ptr", PDC, "Int", 0, "Int", 0, "Int", W, "Int", H
                     , "Ptr", HDC, "Int", X, "Int", Y, "UInt", 0x00CC0020)
+    DllCall("DeleteDC", "Ptr", PDC)
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", HDC)
+    Return HBM
+}
+
+; Same capture, enlarged s times with smoothing (HALFTONE) so small text reads cleanly.
+HBitmapFromScreenScaled(X, Y, W, H, s) {
+    HDC := DllCall("GetDC", "Ptr", 0, "UPtr")
+    HBM := DllCall("CreateCompatibleBitmap", "Ptr", HDC, "Int", W * s, "Int", H * s, "UPtr")
+    PDC := DllCall("CreateCompatibleDC", "Ptr", HDC, "UPtr")
+    DllCall("SelectObject", "Ptr", PDC, "Ptr", HBM)
+    DllCall("SetStretchBltMode", "Ptr", PDC, "Int", 4)
+    DllCall("SetBrushOrgEx", "Ptr", PDC, "Int", 0, "Int", 0, "Ptr", 0)
+    DllCall("StretchBlt", "Ptr", PDC, "Int", 0, "Int", 0, "Int", W * s, "Int", H * s
+                        , "Ptr", HDC, "Int", X, "Int", Y, "Int", W, "Int", H, "UInt", 0x00CC0020)
     DllCall("DeleteDC", "Ptr", PDC)
     DllCall("ReleaseDC", "Ptr", 0, "Ptr", HDC)
     Return HBM

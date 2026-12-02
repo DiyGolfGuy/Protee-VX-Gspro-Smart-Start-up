@@ -10,9 +10,12 @@ When it runs, it works through the sequence on its own:
 
 1. Clicks through the ProTee update prompt if one appears (clicks Download Update and waits for it to finish).
 2. Clicks Play! on the GSPro Configuration window (newer GSPro versions that open straight to the menu skip this step).
-3. Selects PRACTICE, then opens the practice range. Works with both the older GSPro menu and the new November 2026 menu.
-4. Optionally clicks your player tab in ProTee (for example, your name) if you set one.
-5. Leaves GSPro focused at the range, parks the mouse out of the way in a corner, and resets the aim.
+3. Waits for the **ProTee United VX** window to say **Connected** before it clicks anything in GSPro. That first GSPro click is what drops the ProTee United VX window behind GSPro, where it stays open as usual, so the tool waits until the launch monitor is really linked up.
+4. Selects PRACTICE, then opens the practice range. Works with both the older GSPro menu and the new November 2026 menu.
+5. Optionally clicks your player tab in ProTee (for example, your name) if you set one.
+6. Leaves GSPro focused at the range, parks the mouse out of the way in a corner, and resets the aim.
+
+If the ProTee United VX window still says "Waiting for LM to connect" after 2 minutes, the tool closes GSPro, the ProTee United VX window and ProTee Labs, starts ProTee Labs again (ProTee Labs opens GSPro, just like when the PC boots), and runs the clicks once more. If it still doesn't connect, it stops and sends your alert so you know the bay needs a look.
 
 If your launch monitor fails to connect, it can power-cycle the monitor through a Shelly smart plug and retry, so a flaky connection doesn't leave the bay dead in the morning.
 
@@ -61,14 +64,16 @@ Everything is in the Setup window:
   - *Plug OFF duration* — how long to cut power during a recovery.
   - *Wait after power ON* — pause after restoring power.
   - *Wait for reconnect* — how long to wait for the monitor to reconnect.
+  - *Wait for Connected* — how long to wait for the ProTee United VX window to say Connected before restarting GSPro and ProTee Labs (default 120).
   - *Overall timeout* — when to give up on the whole sequence and alert.
   - *Pre-click pause (ms)* — delay after moving the cursor before clicking. Raise it on slower machines.
 - **Alert webhook URL** — optional. If the sequence times out, it pings this URL (a Twilio number, a webhook relay, etc.) so you know a bay needs a look.
 - **Banner display monitor** — which screen the banner sits on. `Auto` follows GSPro automatically and is right for almost everyone. You can also force a monitor number (`1`, `2`, ...), or set it to `Off`.
+- **Wait for the ProTee United VX window to say Connected** — on by default. Nothing is clicked in GSPro until that window says Connected; if it doesn't within the *Wait for Connected* time, GSPro, that window and ProTee Labs are closed, ProTee Labs is started again, and the clicks run once more. Untick it only if your setup doesn't use the ProTee United VX window.
 - **Stop at the GSPro main menu** — tick this if you'd rather the bay finish on the GSPro main menu instead of going into the practice range. The tool still clicks Play and waits for the launch monitor to connect; then it clicks an empty spot on GSPro, to the right of the ProTee United VX window, so that window drops behind GSPro instead of sitting on top of the menu.
 - **Pause the mouse and keyboard while it runs** — tick this so a player who walks up early can't click or type over the tool while it's working. It's a guide, not a lock: the tool's own clicks still go through, `ESC` and `Ctrl+Shift+D` still stop it, it needs no administrator rights, and everything comes back the moment the tool finishes, times out, or closes.
 
-There are test buttons next to the settings: Test Power-Cycle fires the Shelly once so you can confirm the wiring, Test Screen Read runs a single OCR pass and shows what the tool currently sees, and Start Sequence Now runs the full sequence immediately without rebooting.
+There are test buttons next to the settings: Test Power-Cycle fires the Shelly once so you can confirm the wiring, Test Screen Read runs a single OCR pass and shows what the tool currently sees (including what the ProTee United VX window says, and which programs a restart would close and reopen), and Start Sequence Now runs the full sequence immediately without rebooting.
 
 Settings and the activity log are saved in `Documents\BA Custom Products\ProTee Auto-Start\`.
 
@@ -101,6 +106,8 @@ The `.exe` isn't code-signed yet, so Windows SmartScreen may show a blue "Window
 - Where a button belongs to Windows — like Play on the GSPro Configuration dialog — it asks Windows for that button's exact position rather than reading the screen. That makes it immune to display scaling, resolution, monitor count, and anything sitting on top of the window.
 - Everywhere else it clicks specific on-screen words rather than blind coordinates.
 - A small watchdog runs alongside it. `ESC` always stops the tool through the watchdog, even if the tool itself has frozen, and the watchdog closes the tool on its own if it stops responding.
+- It reads the ProTee United VX status straight from Windows, so it works even with GSPro covering that window. It never clicks that window.
+- A restart closes only GSPro, the ProTee United VX window and ProTee Labs, and only happens once per startup.
 - An overall timeout stops it if something is wrong, and it can alert you over a webhook.
 - The banner is pinned to the bottom strip, clear of every button it reads or clicks.
 
