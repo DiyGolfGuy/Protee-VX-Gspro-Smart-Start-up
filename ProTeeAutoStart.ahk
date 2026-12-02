@@ -140,6 +140,8 @@ global connOk := false           ; the connector has said Connected this run
 global connWaitStart := 0        ; when the wait for Connected began (0 = not waiting yet)
 global connRestarts := 0         ; restarts done so far
 global connLastText := "", connLogs := 0
+global connRelaunchTick := 0     ; when a restart started ProTee Labs again (0 = no restart pending)
+global cfgSeenTick := 0          ; when the GSPro Configuration dialog was first seen this run
 global dbgRangeLogged := false
 global dbgMenuLogged := false
 global dbgFallbackLogged := false
@@ -149,6 +151,9 @@ global gBannerMon := ""
 global gBannerCloaked := false   ; true when Windows excludes the banner from screen captures
 global gBannerVisible := false   ; true while the banner is on screen
 global gInputLocked := false     ; true while the physical mouse/keyboard lock is on
+global gBanner := ""             ; banner layout for the status line (see BannerLayout)
+global gStatusMain := ""         ; the banner's status line ("Waiting for the launch monitor ...")
+global gStatusDrawn := "", gDotN := 0
 
 if (A_Args[1] = "/watchdog") {        ; started by StartWatchdog() - guard the main copy, nothing else
     RunWatchdog(A_Args[2], A_Args[3], A_Args[4])
@@ -269,12 +274,11 @@ MaybeShowBanner() {
     global bannerShown, BannerMon, startTick
     if (bannerShown)
         return
-    if (BannerMon = "off") {                              ; banner disabled
-        bannerShown := true
-        return
-    }
+    ; Off = no advert, but still a slim strip with the status line, so nobody
+    ; thinks the bay is broken while it waits with the mouse and keyboard paused.
+    statusOnly := (BannerMon = "off")
     mon := ""
-    if (RegExMatch(BannerMon, "^\s*\d+\s*$"))             ; forced monitor number
+    if (!statusOnly && RegExMatch(BannerMon, "^\s*\d+\s*$"))   ; forced monitor number
         mon := MonitorByIndex(BannerMon + 0)
     if (!IsObject(mon)) {                                 ; Auto: follow the GSPro window
         gw := WinRectByTitle("gspro")
@@ -288,7 +292,7 @@ MaybeShowBanner() {
         }
     }
     if (IsObject(mon))
-        ShowBannerOn(mon)
+        ShowBannerOn(mon, statusOnly)
     bannerShown := true
 }
 
@@ -300,8 +304,9 @@ MonitorByIndex(n) {
     return {left: mLeft, top: mTop, right: mRight, bottom: mBottom}
 }
 
-ShowBannerOn(mon) {
-    global LogoWhite, QrImg, hBanner, gBannerMon, gBannerCloaked, gBannerVisible
+ShowBannerOn(mon, statusOnly := false) {
+    global LogoWhite, QrImg, hBanner, gBannerMon, gBannerCloaked, gBannerVisible, gBanner
+    global BnTag, BnWeb, BnCap, BnStatus, BnDots, BnSub   ; control variables must be global
     gBannerMon := mon                                   ; remember the GSPro monitor for FinishUp
     dpi := A_ScreenDPI / 96
     sw := mon.right - mon.left
@@ -312,7 +317,7 @@ ShowBannerOn(mon) {
     if (Round(132 * dpi) > Round(monH * 0.08))
         f := (monH * 0.08) / (132 * dpi)
     dpi := dpi * f
-    bh := Round(132 * dpi)
+    bh := Round((statusOnly ? 84 : 132) * dpi)          ; status-only strip is slimmer
     by := mon.bottom - bh
 
     logoH := Round(82 * dpi)
@@ -339,25 +344,54 @@ ShowBannerOn(mon) {
     Gui, Banner:Color, 0E2238
     Gui, Banner:Margin, 0, 0
 
-    if (haveLogo) {
-        Gui, Banner:Add, Picture, % "x" padX " y" logoY " w" logoW " h" logoH, %LogoWhite%
-    } else {
-        Gui, Banner:Font, % "s" fs4 " cFFFFFF Bold", Segoe UI
-        Gui, Banner:Add, Text, % "x" padX " y" ((bh - Round(30 * dpi)) // 2) " BackgroundTrans", BA Custom Products
+    areaL := padX, areaR := sw - padX                   ; where the status line may go
+    if (!statusOnly) {
+        if (haveLogo) {
+            Gui, Banner:Add, Picture, % "x" padX " y" logoY " w" logoW " h" logoH, %LogoWhite%
+        } else {
+            Gui, Banner:Font, % "s" fs4 " cFFFFFF Bold", Segoe UI
+            Gui, Banner:Add, Text, % "x" padX " y" ((bh - Round(30 * dpi)) // 2) " BackgroundTrans", BA Custom Products
+        }
+
+        Gui, Banner:Font, % "s" fs1 " cFFFFFF Bold", Segoe UI
+        Gui, Banner:Add, Text, % "x" txtX " y" ty1 " vBnTag BackgroundTrans", Booking systems   |   Sim control hardware   |   Automation
+        Gui, Banner:Font, % "s" fs2 " cC9DAEE Norm", Segoe UI
+        Gui, Banner:Add, Text, % "x" txtX " y" ty2 " vBnWeb BackgroundTrans", www.bacustomproducts.com
+        GuiControlGet, tg, Banner:Pos, BnTag
+        GuiControlGet, wb, Banner:Pos, BnWeb
+        areaL := txtX + Max(tgW, wbW) + gap
+
+        if (haveQR) {
+            capW := Round(520 * dpi)
+            capX := qrX - Round(22 * dpi) - capW
+            Gui, Banner:Font, % "s" fs3 " cA6BAD2 Norm", Segoe UI
+            Gui, Banner:Add, Text, % "x" capX " y" capY " w" capW " Right vBnCap BackgroundTrans", Scan for our golf sim products
+            Gui, Banner:Add, Picture, % "x" qrX " y" qrY " w" qrS " h" qrS, %QrImg%
+            ; Trim the caption's box to its words (same right edge, same look), so
+            ; the status line can use the space to its left.
+            GuiControlGet, hCap, Banner:Hwnd, BnCap
+            capTW := TextWidth(hCap, "Scan for our golf sim products") + Round(4 * dpi)
+            if (capTW > 10 && capTW < capW) {
+                GuiControl, Banner:Move, BnCap, % "x" (qrX - Round(22 * dpi) - capTW) " w" capTW
+                areaR := qrX - Round(22 * dpi) - capTW - gap
+            } else {
+                areaR := capX - gap
+            }
+        }
     }
 
-    Gui, Banner:Font, % "s" fs1 " cFFFFFF Bold", Segoe UI
-    Gui, Banner:Add, Text, % "x" txtX " y" ty1 " BackgroundTrans", Booking systems   |   Sim control hardware   |   Automation
-    Gui, Banner:Font, % "s" fs2 " cC9DAEE Norm", Segoe UI
-    Gui, Banner:Add, Text, % "x" txtX " y" ty2 " BackgroundTrans", www.bacustomproducts.com
-
-    if (haveQR) {
-        capW := Round(520 * dpi)
-        capX := qrX - Round(22 * dpi) - capW
-        Gui, Banner:Font, % "s" fs3 " cA6BAD2 Norm", Segoe UI
-        Gui, Banner:Add, Text, % "x" capX " y" capY " w" capW " Right BackgroundTrans", Scan for our golf sim products
-        Gui, Banner:Add, Picture, % "x" qrX " y" qrY " w" qrS " h" qrS, %QrImg%
-    }
+    ; Status line + the line under it (filled in by BannerLayout). Solid
+    ; background, not see-through, so a changing text never leaves traces.
+    mainS := Max(8, Round((statusOnly ? 20 : 18) * f)), subS := Max(8, Round(12 * f))
+    my := statusOnly ? Round(12 * dpi) : ty1 - Round(3 * dpi)
+    sy := statusOnly ? Round(50 * dpi) : ty2
+    Gui, Banner:Font, % "s" mainS " cFFD166 Bold", Segoe UI
+    ; +0xC = one line, never wrapped (SS_LEFTNOWORDWRAP)
+    Gui, Banner:Add, Text, % "x" areaL " y" my " w10 h" Round(36 * dpi) " +0xC vBnStatus"
+    Gui, Banner:Add, Text, % "x" areaL " y" my " w" Round(40 * dpi) " h" Round(36 * dpi) " +0xC vBnDots"
+    Gui, Banner:Font, % "s" subS " cC9DAEE Norm", Segoe UI
+    Gui, Banner:Add, Text, % "x" areaL " y" sy " w10 h" Round(24 * dpi) " +0xC vBnSub"
+    gBanner := {areaL: areaL, areaR: areaR, txtX: txtX, statusOnly: statusOnly}
 
     Gui, Banner:Show, % "NoActivate x" mon.left " y" by " w" sw " h" bh
     WinSet, ExStyle, +0x20, ahk_id %hBanner%
@@ -369,7 +403,85 @@ ShowBannerOn(mon) {
     gBannerVisible := true
     if (!gBannerCloaked)
         Log("Banner capture-exclusion unavailable on this Windows version - using hide-during-scan fallback.")
+    BannerLayout()
+    SetTimer, BannerDots, 600
 }
+
+; The banner's status line ("Waiting for the launch monitor to connect"). Safe to
+; call any time - before the banner is up it is simply shown when it appears.
+SetBannerStatus(text) {
+    global gStatusMain
+    gStatusMain := text
+    BannerLayout()
+}
+
+; Put the status line and the line under it on the banner, centred in the free
+; space. If they don't fit beside the advert text, they take its place.
+BannerLayout() {
+    global hBanner, gBanner, gStatusMain, gInputLocked, gStatusDrawn
+    if (!hBanner || !IsObject(gBanner))
+        return
+    sub := gInputLocked ? "The mouse and keyboard are paused until the bay is ready."
+                        : "This clears by itself when the bay is ready."
+    if (gStatusMain = "")
+        sub := ""
+    key := gStatusMain "|" sub
+    if (key = gStatusDrawn)
+        return
+    gStatusDrawn := key
+    GuiControlGet, hS, Banner:Hwnd, BnStatus
+    GuiControlGet, hD, Banner:Hwnd, BnDots
+    GuiControlGet, hU, Banner:Hwnd, BnSub
+    mw := TextWidth(hS, gStatusMain), dw := TextWidth(hD, "..."), uw := TextWidth(hU, sub)
+    L := gBanner.areaL, R := gBanner.areaR
+    if (!gBanner.statusOnly) {
+        room := (mw + dw <= R - L && uw <= R - L)
+        GuiControl, % "Banner:" (room ? "Show" : "Hide"), BnTag
+        GuiControl, % "Banner:" (room ? "Show" : "Hide"), BnWeb
+        if (!room)
+            L := gBanner.txtX
+    }
+    W := Max(R - L, 10)
+    mx := L + Max(0, (W - mw - dw) // 2)
+    ux := L + Max(0, (W - uw) // 2)
+    ; Move first (MoveDraw also clears where a control used to be), then the text.
+    GuiControl, Banner:MoveDraw, BnStatus, % "x" mx " w" Min(mw + 4, W)
+    GuiControl, Banner:MoveDraw, BnDots, % "x" (mx + Min(mw + 4, W)) " w" (dw + 4)
+    GuiControl, Banner:MoveDraw, BnSub, % "x" ux " w" Min(uw + 4, W)
+    GuiControl, Banner:, BnStatus, %gStatusMain%
+    GuiControl, Banner:, BnSub, %sub%
+}
+
+; Does a window answer Windows within ms? Asking a busy program for its text can
+; stall for seconds; checking first keeps the loop moving whatever it does.
+WindowResponds(hwnd, ms := 500) {
+    return DllCall("SendMessageTimeout", "Ptr", hwnd, "UInt", 0, "Ptr", 0, "Ptr", 0
+                 , "UInt", 0x2, "UInt", ms, "Ptr*", res, "Ptr") ? true : false   ; WM_NULL, SMTO_ABORTIFHUNG
+}
+
+; Width in pixels of a text in a control's own font.
+TextWidth(hCtl, txt) {
+    if (!hCtl || txt = "")
+        return 0
+    hdc := DllCall("GetDC", "Ptr", hCtl, "Ptr")
+    hf := DllCall("SendMessage", "Ptr", hCtl, "UInt", 0x31, "Ptr", 0, "Ptr", 0, "Ptr")   ; WM_GETFONT
+    old := DllCall("SelectObject", "Ptr", hdc, "Ptr", hf, "Ptr")
+    VarSetCapacity(sz, 8, 0)
+    DllCall("GetTextExtentPoint32", "Ptr", hdc, "Str", txt, "Int", StrLen(txt), "Ptr", &sz)
+    DllCall("SelectObject", "Ptr", hdc, "Ptr", old)
+    DllCall("ReleaseDC", "Ptr", hCtl, "Ptr", hdc)
+    return NumGet(sz, 0, "Int")
+}
+
+; Moving dots after the status line, so it is plain to see the tool is working.
+BannerDots:
+    if (!hBanner || gStatusMain = "") {
+        GuiControl, Banner:, BnDots
+        return
+    }
+    gDotN := Mod(gDotN + 1, 4)
+    GuiControl, Banner:, BnDots, % SubStr("...", 1, gDotN)
+return
 
 
 ; ===========================================================================
@@ -379,9 +491,10 @@ RunSequence() {
     global
     ResetSequenceState()
     tries := 0, bannerShown := false
-    connRestarts := 0
+    connRestarts := 0, connRelaunchTick := 0
     Hotkey, ^+d, KillCombo, On UseErrorLevel   ; Ctrl+Shift+D = instant kill, lock or no lock
     Log("=== Startup sequence started ===")
+    SetBannerStatus("Getting the bay ready")
     if (!StartWatchdog())                      ; the watchdog owns ESC; if it could not start,
         Hotkey, Esc, KillNow, On               ; this copy handles ESC itself
     if (LockInputWhileRunning)
@@ -392,6 +505,12 @@ RunSequence() {
         if ((A_TickCount - startTick - pausedMs) > OverallTimeoutSec * 1000) {
             Log("Overall timeout reached.")
             Alert("ProTee startup sequence timed out - needs a look")
+            ExitApp
+        }
+        ; After a restart, GSPro (or the connector) must be back within 3 minutes;
+        ; don't keep the bay paused until the overall timeout.
+        if (connRelaunchTick && (A_TickCount - connRelaunchTick) > 180000) {
+            Alert("GSPro did not come back after AutoStart restarted ProTee Labs - bay needs a look")
             ExitApp
         }
 
@@ -405,6 +524,9 @@ RunSequence() {
             WaitOutUpdate()
             if (connWaitStart)                 ; the update time doesn't count against the connector
                 connWaitStart := A_TickCount
+            if (connRelaunchTick)
+                connRelaunchTick := A_TickCount
+            SetBannerStatus("Getting the bay ready")
             continue
         }
         ; Diagnostic: an update prompt is probably up but its button text didn't
@@ -443,7 +565,11 @@ RunSequence() {
                 ; Play is a click on GSPro too: if the ProTee United VX window is
                 ; already open, hold it until that says Connected (ConnectorReady).
                 ; On older GSPro that window usually opens after Play - then Play goes.
-                playGo := cfg.found && ConnectorReady(full, true)
+                ; Give the dialog 3 s first, so a connector window opening at the
+                ; same moment is seen before Play is clicked.
+                if (cfg.found && !cfgSeenTick)
+                    cfgSeenTick := A_TickCount
+                playGo := cfg.found && (A_TickCount - cfgSeenTick >= 3000) && ConnectorReady(full, true)
                 ; Ask Windows for the button position first - no reading involved,
                 ; so display scaling and unreadable button text cannot break it.
                 if (playGo) {
@@ -576,7 +702,9 @@ RunSequence() {
         ; --- 2) ProTee popup (handled after GSPro nav, per real behavior) ---
         pt := ScanProTee()
         if (IsTroubleshootPopup(pt)) {
+            SetBannerStatus("Reconnecting the launch monitor - one moment")
             DoConnectionFix()
+            SetBannerStatus("Getting the bay ready")
             if (connWaitStart)                 ; a fix in progress doesn't count against the connector
                 connWaitStart := A_TickCount
             Sleep, 500
@@ -613,6 +741,7 @@ ResetSequenceState() {
     johnClicked := false, dbgRangeLogged := false, dbgMenuLogged := false
     dbgUpdLogged := false, dbgFallbackLogged := false, dbgPlayLogged := false
     connOk := false, connWaitStart := 0, connLastText := "", connLogs := 0
+    cfgSeenTick := 0
 }
 
 
@@ -627,16 +756,28 @@ ResetSequenceState() {
 ; ===========================================================================
 ConnectorReady(full, atPlay := false) {
     global WaitConnected, ConnectWaitSec, ConnectRestarts
-    global connOk, connWaitStart, connRestarts, connLastText, connLogs
+    global connOk, connWaitStart, connRestarts, connLastText, connLogs, connRelaunchTick
     if (!WaitConnected || connOk)
         return true
     ws := (ConnectWaitSec + 0 >= 20) ? ConnectWaitSec + 0 : 120       ; a blank or odd entry in Setup -> 120
-    cs := ConnectorStatus()
+    cs := ConnectorStatus(full)
     if (cs.connected) {
-        connOk := true
-        Log("ProTee United VX says Connected" (connWaitStart ? " after " (A_TickCount - connWaitStart) // 1000 " s" : "")
-          . " (read from " cs.via ") - going on with GSPro.")
-        return true
+        ; Look twice before trusting it: a fresh read a moment later must say
+        ; Connected too, so a flicker or a one-off misread never starts GSPro early.
+        Sleep, 700
+        c2 := ConnectorStatus()
+        if (!c2.connected && cs.via = "the whole-screen read")
+            c2 := ConnectorStatus(ScanScreen())
+        if (c2.connected) {
+            connOk := true, connRelaunchTick := 0
+            SetBannerStatus("Launch monitor connected - getting the bay ready")
+            Log("ProTee United VX says Connected" (connWaitStart ? " after " (A_TickCount - connWaitStart) // 1000 " s" : "")
+              . " (read from " cs.via ", confirmed from " c2.via ") - going on with GSPro.")
+            return true
+        }
+        if (++connLogs <= 8)
+            Log("ProTee United VX read Connected once (from " cs.via ") but not on the second look - still waiting.")
+        cs := c2
     }
     if (atPlay && !cs.window)
         return true                        ; older GSPro: the connector opens after Play
@@ -646,7 +787,7 @@ ConnectorReady(full, atPlay := false) {
         ; or the GSPro main menu (GSPro still loading doesn't count).
         if (!cs.window && !(GSProWindowOpen() && IsGSProMenu(full)))
             return false
-        connWaitStart := A_TickCount, connLastText := desc
+        connWaitStart := A_TickCount, connLastText := desc, connRelaunchTick := 0
         RememberProTeePath(SimApps())
         Log("Waiting for the ProTee United VX connector to say Connected before clicking anything in GSPro"
           . " (up to " ws " s). It says: " desc)
@@ -655,6 +796,7 @@ ConnectorReady(full, atPlay := false) {
         if (++connLogs <= 8)
             Log("ProTee United VX now says: " desc)
     }
+    SetBannerStatus("Waiting for the launch monitor to connect")
     if (A_TickCount - connWaitStart < ws * 1000)
         return false
     if (connRestarts < ConnectRestarts) {
@@ -676,10 +818,14 @@ ConnectorDesc(cs) {
     return """" cs.text """"
 }
 
-; Read the connector's status. Asked of Windows first: the label is a real window
-; control, so this works even with GSPro on top of it. If Windows doesn't expose
-; it, the window is read off the screen instead.
-ConnectorStatus() {
+; Read the connector's status, most direct way first:
+;   1. its status label, asked of Windows - works even with GSPro on top of it;
+;   2. a double-size read of its window off the screen;
+;   3. the whole-screen read the loop already took (pass it as full) - covers a
+;      window whose position Windows reports wrongly (mixed display scaling).
+; The screen reads only count a "Connected" sitting on the connector's own
+; button row, between Launch Advanced and Clear Settings.
+ConnectorStatus(full := "") {
     r := {window: false, connected: false, text: "", via: "", hwnd: 0}
     cw := WinRectByTitle("protee united")
     if (!cw.found)
@@ -690,35 +836,104 @@ ConnectorStatus() {
         r.connected := lb.connected, r.text := lb.text, r.via := "its status label"
         return r
     }
-    ; Read at double size - the status text is small and grey. Trusted only when
-    ; the read shows the connector's own buttons, so GSPro sitting on top of the
-    ; window can never pass for it.
-    sc := (cw.w * 2 <= 4000 && cw.h * 2 <= 4000) ? 2 : 1
-    o := OcrRegion(cw.x, cw.y, cw.w, cw.h, sc)
-    lc := LowerStr(o.text)
-    if (!InStr(lc, "clear settings") && !InStr(lc, "launch advanced"))
+    ; The window read is the sharper one: when it finds the button row, its
+    ; answer stands. The whole-screen read is only used when it doesn't.
+    sr := ConnectorScreenRead(cw)
+    if (sr.found) {
+        r.connected := sr.connected, r.text := sr.text, r.via := "a screen read of its window"
         return r
-    r.via := "the screen"
-    for i, ln in o.lines {
-        ws := ln.words
-        for j, w in ws {
-            if (NormWord(w.text) = "connected" && !(j > 1 && NormWord(ws[j - 1].text) = "not")) {
-                r.connected := true, r.text := "Connected"
-                return r
-            }
-        }
     }
-    if (InStr(lc, "waiting for"))
-        r.text := "Waiting for LM to connect"
+    if (IsObject(full)) {
+        fr := ConnectorRowRead(full.lines)
+        if (fr.found)
+            r.connected := fr.connected, r.text := fr.text, r.via := "the whole-screen read"
+    }
     return r
 }
 
-; The connector window's status label: exactly "Connected", or a not-yet text
-; ("Waiting for LM to connect", "Connecting...", "Disconnected"). Short labels
+; The connector window off the screen, at double size (its status text is
+; small and grey).
+ConnectorScreenRead(cw) {
+    sc := (cw.w * 2 <= 4000 && cw.h * 2 <= 4000) ? 2 : 1
+    o := OcrRegion(cw.x, cw.y, cw.w, cw.h, sc)
+    return ConnectorRowRead(o.lines)
+}
+
+; Find the connector's button row (Launch Advanced ... Clear Settings, Not Ready)
+; in a screen read and read the status that sits on it, between those buttons.
+; found = the row was seen. A "Connected" anywhere else on screen never counts.
+ConnectorRowRead(lines) {
+    res := {found: false, connected: false, text: ""}
+    la := "", cs := "", all := []
+    for i, ln in lines {
+        ws := ln.words, n := ws.Length()
+        for j, w in ws {
+            t := NormWord(w.text), nx := (j < n) ? NormWord(ws[j + 1].text) : ""
+            all.Push({w: w, t: t, prev: (j > 1) ? NormWord(ws[j - 1].text) : ""})
+            if (t = NormWord("launch") && nx = NormWord("advanced") && !IsObject(la))
+                la := WordBox(w, ws[j + 1])
+            if (t = NormWord("clear") && nx = NormWord("settings") && !IsObject(cs))
+                cs := WordBox(w, ws[j + 1])
+        }
+    }
+    if (!IsObject(la) && !IsObject(cs))
+        return res
+    res.found := true
+    ref := IsObject(la) ? la : cs
+    cy := ref.y + ref.h // 2, band := Max(Round(ref.h * 1.2), 14)
+    for i, a in all {
+        w := a.w
+        if (Abs(w.y + w.h // 2 - cy) > band)
+            continue
+        if (IsObject(la) && w.x < la.x + la.w)
+            continue
+        if (IsObject(cs) && w.x + w.w > cs.x)
+            continue
+        if (a.t = "waiting" && res.text = "")
+            res.text := "Waiting for LM to connect"
+        if (LooksConnected(a.t) && a.prev != "not") {
+            res.connected := true, res.text := "Connected"
+            return res
+        }
+    }
+    return res
+}
+
+; "connected" as read off the screen, allowing one wrong, missing or extra
+; letter (OCR slips) - but never "connect", "connecting" or "disconnected".
+LooksConnected(t) {
+    if (t = "connected")
+        return true
+    if (StrLen(t) < 8 || StrLen(t) > 10 || SubStr(t, 1, 4) != "conn")
+        return false
+    return (EditDistance(t, "connected") <= 1)
+}
+
+EditDistance(a, b) {
+    la := StrLen(a), lb := StrLen(b), prev := []
+    Loop, % lb + 1
+        prev[A_Index] := A_Index - 1
+    Loop, %la% {
+        i := A_Index, cur := [i], ca := SubStr(a, i, 1)
+        Loop, %lb% {
+            j := A_Index
+            cost := (ca == SubStr(b, j, 1)) ? 0 : 1
+            cur[j + 1] := Min(prev[j + 1] + 1, cur[j] + 1, prev[j] + cost)
+        }
+        prev := cur
+    }
+    return prev[lb + 1]
+}
+
+; The connector window's status label, asked of Windows: "Connected" (also
+; "Connected." or "Connected to ..."), or a not-yet text ("Waiting for LM to
+; connect", "Connecting...", "Disconnected", "Not connected"). Short labels
 ; only, so a log box that mentions "connected" can never count. A label on the
-; visible page wins over one on a hidden tab.
+; page that is showing wins over one on a hidden tab.
 ConnectorLabel(hwnd) {
     hidden := {found: false}
+    if (!WindowResponds(hwnd))             ; busy or hung: never wait on it - the screen read takes over
+        return hidden
     WinGet, cl, ControlList, ahk_id %hwnd%
     Loop, Parse, cl, `n
     {
@@ -729,11 +944,11 @@ ConnectorLabel(hwnd) {
         t := LowerStr(Trim(txt, " `t`r`n.!"))
         if (t = "" || StrLen(t) > 40)
             continue
-        if (t = "connected")
-            ok := true
-        else if (InStr(t, "waiting for") || InStr(t, "to connect") || InStr(t, "connecting")
+        if (InStr(t, "waiting for") || InStr(t, "to connect") || InStr(t, "connecting")
               || InStr(t, "disconnected") || InStr(t, "not connected"))
             ok := false
+        else if (RegExMatch(t, "^connected\b"))
+            ok := true
         else
             continue
         ControlGet, ch, Hwnd,, %ctl%, ahk_id %hwnd%
@@ -750,6 +965,8 @@ ConnectorLabel(hwnd) {
 ; Labs again - it opens GSPro, just like at boot - and run the clicks from the
 ; top. The launch monitor itself is left alone.
 RestartSimApps() {
+    global connRelaunchTick
+    SetBannerStatus("Restarting the golf software - one moment")
     apps := SimApps()
     RememberProTeePath(apps)
     protee := (apps.protee != "") ? apps.protee : SavedPath("ProTeeLabsPath")
@@ -766,6 +983,7 @@ RestartSimApps() {
     LaunchProgram(protee)
     Log("Restart: started ProTee Labs again (" protee ") - it opens GSPro.")
     ResetSequenceState()
+    connRelaunchTick := A_TickCount        ; GSPro must be back within 3 min (see the loop)
 }
 
 ; Ask each program to close (GSPro first, ProTee Labs last), give them 8 s, then
@@ -1044,6 +1262,7 @@ LockInput(on) {
         BlockInput, MouseMoveOff
     }
     gInputLocked := on
+    BannerLayout()                          ; the line under the status says why input is paused
     Log(on ? "Input lock ON - physical mouse and keyboard paused while it works (ESC or Ctrl+Shift+D stops it)." : "Input lock OFF.")
 }
 
@@ -1060,6 +1279,7 @@ WaitOutUpdate() {
     relock := gInputLocked
     if (relock)
         LockInput(false)
+    SetBannerStatus("Installing a ProTee update - one moment")
     Log("Update running - waiting (overall timer paused).")
     t0 := A_TickCount
     alerted := false
@@ -1698,10 +1918,18 @@ FindPlayControl(hwnd) {
 }
 
 ; List a dialog's controls and their captions, for the log.
+RowReadDesc(x) {
+    if (!x.found)
+        return "button row not seen"
+    return x.connected ? "Connected" : (x.text != "" ? x.text : "button row seen, no status read")
+}
+
 ; The connector window's labels that have words (the many 0.0 number boxes are
 ; skipped), for Test Screen Read.
 ConnectorLabelList(hwnd) {
     out := "", n := 0
+    if (!WindowResponds(hwnd))
+        return "    (the window is not responding right now)`n"
     WinGet, cl, ControlList, ahk_id %hwnd%
     Loop, Parse, cl, `n
     {
@@ -1713,7 +1941,8 @@ ConnectorLabelList(hwnd) {
             continue
         if (++n > 30)
             break
-        out .= "    [" SubStr(t, 1, 40) "]`n"
+        ControlGet, ch, Hwnd,, %A_LoopField%, ahk_id %hwnd%
+        out .= "    [" SubStr(t, 1, 40) "]" ((ch && !DllCall("IsWindowVisible", "Ptr", ch)) ? "  (hidden - on another tab)" : "") "`n"
     }
     return (out = "" ? "    (none - Windows does not expose them; the screen read is used)`n" : out)
 }
@@ -1999,7 +2228,11 @@ BtnTestRead:
     }
 
     scan := ScanScreen()
-    cs := ConnectorStatus()
+    cs := ConnectorStatus(scan)
+    cw := WinRectByTitle("protee united"), lbR := {found: false}, srR := {found: false}
+    if (cw.found)
+        lbR := ConnectorLabel(cw.hwnd), srR := ConnectorScreenRead(cw)
+    frR := ConnectorRowRead(scan.lines)
     apps := SimApps()
     RememberProTeePath(apps)
     Gui, Main:Show
@@ -2008,8 +2241,10 @@ BtnTestRead:
     if (!cs.window) {
         report .= "  not open`n"
     } else {
-        report .= "  says: " (cs.text != "" ? cs.text : "(nothing readable)") "  - read from " (cs.via != "" ? cs.via : "nothing")
-        report .= "`n  counts as Connected: " (cs.connected ? "YES - GSPro clicks would go ahead" : "no - GSPro clicks would wait") "`n"
+        report .= "  status label (asked of Windows): " (lbR.found ?  lbR.text  : "not exposed") "`n"
+        report .= "  screen read of its window: " RowReadDesc(srR) "`n"
+        report .= "  whole-screen read: " RowReadDesc(frR) "`n"
+        report .= "  counts as Connected: " (cs.connected ? "YES (from " cs.via ") - GSPro clicks would go ahead" : "no - GSPro clicks would wait") "`n"
         report .= "  labels Windows reports in it:`n" ConnectorLabelList(cs.hwnd)
     }
     report .= "`nA RESTART WOULD CLOSE THESE AND START PROTEE LABS AGAIN:`n"
