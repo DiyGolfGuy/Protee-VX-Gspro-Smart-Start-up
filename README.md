@@ -21,7 +21,7 @@ If your launch monitor fails to connect, it can power-cycle the monitor through 
 
 It reads the screen using the OCR built into Windows, so it clicks the words that are actually on screen rather than firing blind clicks at fixed coordinates. That makes it tolerant of differences in layout, resolution, display scaling and load timing from one machine to the next.
 
-While the sequence runs, a small BA Custom Products banner sits along the bottom edge of the GSPro screen. It stays clear of every button the tool needs to click and goes away as soon as the bay is ready.
+While the sequence runs, a small BA Custom Products banner sits along the bottom edge of the GSPro screen. It shows what the tool is doing ("Getting the bay ready", "Waiting for the launch monitor to connect", "Restarting the golf software - one moment") and, when the mouse and keyboard are paused, says so, so nobody thinks the bay is broken. It stays clear of every button the tool needs to click and goes away as soon as the bay is ready.
 
 ## Requirements
 
@@ -68,7 +68,7 @@ Everything is in the Setup window:
   - *Overall timeout* — when to give up on the whole sequence and alert.
   - *Pre-click pause (ms)* — delay after moving the cursor before clicking. Raise it on slower machines.
 - **Alert webhook URL** — optional. If the sequence times out, it pings this URL (a Twilio number, a webhook relay, etc.) so you know a bay needs a look.
-- **Banner display monitor** — which screen the banner sits on. `Auto` follows GSPro automatically and is right for almost everyone. You can also force a monitor number (`1`, `2`, ...), or set it to `Off`.
+- **Banner display monitor** — which screen the banner sits on. `Auto` follows GSPro automatically and is right for almost everyone. You can also force a monitor number (`1`, `2`, ...), or set it to `Off`, which leaves out the advert and shows only a slim strip with the status message.
 - **Wait for the ProTee United VX window to say Connected** — on by default. Nothing is clicked in GSPro until that window says Connected; if it doesn't within the *Wait for Connected* time, GSPro, that window and ProTee Labs are closed, ProTee Labs is started again, and the clicks run once more. Untick it only if your setup doesn't use the ProTee United VX window.
 - **Stop at the GSPro main menu** — tick this if you'd rather the bay finish on the GSPro main menu instead of going into the practice range. The tool still clicks Play and waits for the launch monitor to connect; then it clicks an empty spot on GSPro, to the right of the ProTee United VX window, so that window drops behind GSPro instead of sitting on top of the menu.
 - **Pause the mouse and keyboard while it runs** — tick this so a player who walks up early can't click or type over the tool while it's working. It's a guide, not a lock: the tool's own clicks still go through, `ESC` and `Ctrl+Shift+D` still stop it, it needs no administrator rights, and everything comes back the moment the tool finishes, times out, or closes.
@@ -106,7 +106,8 @@ The `.exe` isn't code-signed yet, so Windows SmartScreen may show a blue "Window
 - Where a button belongs to Windows — like Play on the GSPro Configuration dialog — it asks Windows for that button's exact position rather than reading the screen. That makes it immune to display scaling, resolution, monitor count, and anything sitting on top of the window.
 - Everywhere else it clicks specific on-screen words rather than blind coordinates.
 - A small watchdog runs alongside it. `ESC` always stops the tool through the watchdog, even if the tool itself has frozen, and the watchdog closes the tool on its own if it stops responding.
-- It reads the ProTee United VX status straight from Windows, so it works even with GSPro covering that window. It never clicks that window.
+- It reads the ProTee United VX status straight from Windows, so it works even with GSPro covering that window, and reads it off the screen as a backup. A screen read only counts "Connected" when it sits on that window's own button row, and every "Connected" is checked a second time before anything is clicked. It never clicks that window.
+- If GSPro doesn't come back within 3 minutes of a restart, it stops and alerts instead of keeping the bay paused.
 - A restart closes only GSPro, the ProTee United VX window and ProTee Labs, and only happens once per startup.
 - An overall timeout stops it if something is wrong, and it can alert you over a webhook.
 - The banner is pinned to the bottom strip, clear of every button it reads or clicks.
