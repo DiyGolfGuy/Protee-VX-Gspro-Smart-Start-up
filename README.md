@@ -4,6 +4,19 @@ Hands-off startup for golf simulator bays. ProTee AutoStart watches the screen, 
 
 > **Free, and built by people who run golf sim bays.** If ProTee AutoStart saves you time, the best way to say thanks is to check out our **golf sim control boxes** and other simulator gear at **[bacustomproducts.com](https://www.bacustomproducts.com)**. Those sales are what keep tools like this free. You can also **[buy Bruce a coffee](https://www.bacustomproducts.com/coffee)**: a thank-you, not a donation, and it unlocks nothing.
 
+## Ask your AI
+
+Setting it up, or something isn't working? [ASK-AI.md](ASK-AI.md) explains the whole program to an AI assistant:
+every setting, every step, every message in the log, and where each part lives in the code. Copy this into
+ChatGPT, Claude or any AI chat, then ask your question:
+
+```
+Read this guide: https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ASK-AI.md
+The program's code is here if you need it: https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk
+Then help me with ProTee AutoStart (VX Smart Start-up) on my golf sim PC. Go one small step at a time, tell me
+exactly where to click, and wait for me to say what I see before the next step.
+```
+
 ## What it does
 
 When it runs, it works through the sequence on its own:
@@ -67,7 +80,7 @@ Everything is in the Setup window:
   - *Wait for Connected* — how long to wait for the ProTee United VX window to say Connected before restarting GSPro and ProTee Labs (default 120).
   - *Overall timeout* — when to give up on the whole sequence and alert.
   - *Pre-click pause (ms)* — delay after moving the cursor before clicking. Raise it on slower machines.
-- **Alert webhook URL** — optional. If the sequence times out, it pings this URL (a Twilio number, a webhook relay, etc.) so you know a bay needs a look.
+- **Alert webhook URL** — optional. If a start fails (it times out, the launch monitor never connects, the Shelly plug can't be reached, and so on), it calls this URL (for example a webhook service that passes the message on as a text) so you know a bay needs a look.
 - **Banner display monitor** — which screen the banner sits on. `Auto` follows GSPro automatically and is right for almost everyone. You can also force a monitor number (`1`, `2`, ...), or set it to `Off`, which leaves out the advert and shows only a slim strip with the status message.
 - **Wait for the ProTee United VX window to say Connected** — on by default. Nothing is clicked in GSPro until that window says Connected; if it doesn't within the *Wait for Connected* time, GSPro, that window and ProTee Labs are closed, ProTee Labs is started again, and the clicks run once more. Untick it only if your setup doesn't use the ProTee United VX window.
 - **Stop at the GSPro main menu** — tick this if you'd rather the bay finish on the GSPro main menu instead of going into the practice range. The tool still clicks Play and waits for the launch monitor to connect; then it clicks an empty spot on GSPro, to the right of the ProTee United VX window, so that window drops behind GSPro instead of sitting on top of the menu.
