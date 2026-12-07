@@ -4,9 +4,9 @@
 ;@Ahk2Exe-SetCompanyName BA Custom Products
 ;@Ahk2Exe-SetCopyright (c) 2026 BA Custom Products
 ;@Ahk2Exe-SetOrigFilename ProTeeAutoStart.exe
-;@Ahk2Exe-SetVersion 2.3.0.0
+;@Ahk2Exe-SetVersion 2.3.1.0
 ; ============================================================================
-;  ProTee Auto-Start Sequencer  v2.3.0   (OCR / reads the screen)
+;  ProTee Auto-Start Sequencer  v2.3.1   (OCR / reads the screen)
 ;  BA Custom Products
 ; ----------------------------------------------------------------------------
 ;  Runs at sim-PC startup. Reads on-screen TEXT with the Windows built-in OCR
@@ -17,15 +17,16 @@
 ;
 ;  SEQUENCE:
 ;    0. If a ProTee "Download Update" prompt is up -> click it, wait it out
-;       (overall timer paused; if it stalls long past ~5 min, assume a UAC
-;       prompt and alert someone to click Yes once).
+;       (overall timer paused; after ~90 s with no GSPro window, assume a
+;       Windows permission prompt and alert someone to click Yes once).
 ;    1. GSPro Configuration window  -> click Play!   (newer GSPro has none)
 ;    1b. WAIT FOR CONNECTED: nothing is clicked in GSPro until the ProTee United
 ;       VX connector says "Connected" (not "Waiting for LM to connect"). The
 ;       first GSPro click brings GSPro to the front and drops that window behind
 ;       it, where it stays open. Not Connected within 2 min -> close GSPro, the
-;       connector and ProTee Labs, start ProTee Labs again (it opens GSPro, just
-;       like at boot) and run the clicks once more; still not -> alert + stop.
+;       connector and ProTee Labs (and any leftover program from their folders),
+;       wait 10 s, start ProTee Labs again (it opens GSPro, just like at boot)
+;       and run the clicks once more; still not -> alert + stop.
 ;    2. GSPro main menu             -> click the PRACTICE tile
 ;    3. GSPro practice screen       -> click the PRACTICE RANGE tile
 ;                                      (the lower tile, NOT the big heading,
@@ -36,9 +37,11 @@
 ;       READY FOR SHOT -> click the popup CLOSE -> close the Settings panel via
 ;       its small top-right X. (The X is the ONLY thing that closes the panel;
 ;       the visible "CLOSE SETTINGS" button belongs to the see-through menu
-;       behind it and is never touched. The X is found by the ProTee window's
-;       top-right corner, cross-checked against the "Settings" title row, and
-;       only clicked once an icon glyph is confirmed at that spot.)
+;       behind it and is never touched. The X is found by searching the ProTee
+;       window's top-right corner for a drawn X shape, clicked only when the
+;       window under that spot is ProTee's, and the panel is read again to make
+;       sure it closed - up to 3 clicks. A Settings panel still open once the
+;       status is good is closed the same way before the sequence finishes.)
 ;    5. When the status is FINDING BALL / READY FOR SHOT and the range is up ->
 ;       click the profile tab (e.g. JOHN), then make the GSPro range the active
 ;       window with a click, park the cursor in the corner, and press A to reset
@@ -56,12 +59,12 @@
 ;  Because it reads rendered text and gets back real coordinates, it is
 ;  independent of resolution, scale, and window position.
 ;
-;  UAC NOTE: on PCs where clicking Download Update raises the dimmed Windows
-;  "allow changes?" prompt, NO automation can click it - that prompt lives on a
-;  secure desktop. The clean one-time fix is to launch ProTee Labs from a Task
-;  Scheduler task set to "Run with highest privileges" at logon, so its updater
-;  is already elevated and never prompts. On PCs that don't prompt, this tool
-;  sails through.
+;  PERMISSION NOTE: on PCs where clicking Download Update raises the dimmed
+;  Windows "allow changes?" prompt, NO automation can click it - that prompt
+;  lives on a secure desktop. Someone clicks Yes once; AutoStart alerts after
+;  ~90 s and keeps waiting. Do NOT run ProTee Labs or GSPro as administrator to
+;  avoid it: Windows then blocks AutoStart's clicks into their windows and its
+;  restart cannot close them. Keep all of them at the normal user level.
 ;
 ;  REQUIRES: AutoHotkey 1.1 (v1). The OCR engine is part of Windows 10/11 -
 ;  nothing to install (English language pack present by default). Run the .ahk
@@ -131,6 +134,7 @@ global FreezeKillSec     := 30        ; watchdog closes AutoStart if it stops re
 global WaitConnected     := 1         ; 1 = no GSPro click until the ProTee United VX connector says Connected
 global ConnectWaitSec    := 120       ; how long to wait for Connected before restarting everything
 global ConnectRestarts   := 1         ; restarts allowed before giving up and alerting
+global RestartSettleSec  := 10        ; restart: pause after everything is closed, before ProTee Labs starts again
 
 ; --- sequence state ---
 global playClicked := false, practiceClicked := false, rangeClicked := false
@@ -142,6 +146,7 @@ global connRestarts := 0         ; restarts done so far
 global connLastText := "", connLogs := 0
 global connRelaunchTick := 0     ; when a restart started ProTee Labs again (0 = no restart pending)
 global cfgSeenTick := 0          ; when the GSPro Configuration dialog was first seen this run
+global settingsCloses := 0       ; times this run the loop tried to close a Settings panel left open
 global dbgRangeLogged := false
 global dbgMenuLogged := false
 global dbgFallbackLogged := false
@@ -711,6 +716,18 @@ RunSequence() {
             continue
         }
 
+        ; --- 2b) ProTee's Settings panel still open while the launch monitor is
+        ;     ready (left behind by a reconnect, or opened by ProTee itself): close
+        ;     it with its X before finishing. Only on the ProTee window itself, and
+        ;     only when its own menu is clearly showing. Two tries per run, each
+        ;     with up to 3 checked clicks; after that the sequence finishes anyway.
+        if (settingsCloses < 2 && pt.HasKey("win") && StatusGood(pt) && IsSettingsPanel(pt, true)) {
+            settingsCloses++
+            Log("ProTee's Settings panel is open while the launch monitor is ready - closing it (" settingsCloses " of 2).")
+            CloseSettingsPage(pt)
+            continue
+        }
+
         ; --- 3) done: status good AND range (or menu) up -> click profile tab -> exit ---
         if ((rangeClicked || menuReady) && StatusGood(pt)) {
             if (ProfileName != "" && !johnClicked) {
@@ -741,7 +758,7 @@ ResetSequenceState() {
     johnClicked := false, dbgRangeLogged := false, dbgMenuLogged := false
     dbgUpdLogged := false, dbgFallbackLogged := false, dbgPlayLogged := false
     connOk := false, connWaitStart := 0, connLastText := "", connLogs := 0
-    cfgSeenTick := 0
+    cfgSeenTick := 0, settingsCloses := 0
 }
 
 
@@ -961,11 +978,12 @@ ConnectorLabel(hwnd) {
     return hidden
 }
 
-; Close GSPro, the ProTee United VX connector and ProTee Labs, then start ProTee
-; Labs again - it opens GSPro, just like at boot - and run the clicks from the
-; top. The launch monitor itself is left alone.
+; Close GSPro, the ProTee United VX connector and ProTee Labs (and anything
+; still running from their folders), give Windows RestartSettleSec to let go of
+; them, then start ProTee Labs again - it opens GSPro, just like at boot - and
+; run the clicks from the top. The launch monitor itself is left alone.
 RestartSimApps() {
-    global connRelaunchTick
+    global connRelaunchTick, RestartSettleSec
     SetBannerStatus("Restarting the golf software - one moment")
     apps := SimApps()
     RememberProTeePath(apps)
@@ -979,7 +997,9 @@ RestartSimApps() {
         Alert("ProTee United VX did not connect and AutoStart could not close ProTee Labs to restart it - bay needs a look")
         ExitApp
     }
-    Sleep, 3000
+    CloseLeftovers(apps, protee)
+    Log("Restart: everything is closed - waiting " RestartSettleSec " s before starting ProTee Labs again.")
+    Sleep, % RestartSettleSec * 1000
     LaunchProgram(protee)
     Log("Restart: started ProTee Labs again (" protee ") - it opens GSPro.")
     ResetSequenceState()
@@ -1095,7 +1115,7 @@ SimApps() {
 
 SimRole(title, exe) {
     t := LowerStr(Trim(title)), e := LowerStr(exe)
-    if (RegExMatch(e, "^(chrome|msedge|firefox|opera|brave|iexplore|explorer|notepad.*|wordpad|code|autohotkey.*|proteeautostart.*)\.exe$"))
+    if (NeverClose(exe))
         return ""
     if (InStr(t, "protee united"))
         return "ProTee United VX"
@@ -1104,6 +1124,120 @@ SimRole(title, exe) {
     if (t = "gspro" || t = "gspro configuration" || (SubStr(t, 1, 5) = "gspro" && InStr(e, "gspro")))
         return "GSPro"
     return ""
+}
+
+; Programs a restart never closes, whatever their window says or wherever they
+; live: browsers, Explorer, editors, any AutoHotkey program (AutoStart and its
+; watchdog included) and BA Remapper.
+NeverClose(exe) {
+    return RegExMatch(LowerStr(exe), "^(chrome|msedge|firefox|opera|brave|iexplore|explorer|notepad.*|wordpad|code|autohotkey.*|proteeautostart.*|baremapper.*)\.exe$")
+}
+
+; After the windows are closed, end anything still running from the same
+; folders as GSPro, the connector and ProTee Labs: helpers with no window (crash
+; handlers, background parts) that would otherwise still hold the launch monitor
+; or files when ProTee Labs starts again. Only those programs' own folders (and
+; folders inside them), never a shared folder such as Program Files or the user's.
+CloseLeftovers(apps, protee) {
+    dirs := []
+    for j, p in apps.list
+        AddSimDir(dirs, p.path)
+    AddSimDir(dirs, protee)
+    if (!dirs.Length())
+        return
+    me := DllCall("GetCurrentProcessId")
+    found := [], names := ""
+    for i, pid in AllPids() {
+        if (pid = me || pid <= 4)
+            continue
+        path := ProcessPathOf(pid)
+        if (path = "")
+            continue
+        SplitPath, path, exe
+        if (NeverClose(exe) || !InSimDir(dirs, path))
+            continue
+        found.Push(pid)
+        names .= (names = "" ? "" : ", ") exe
+    }
+    if (!found.Length())
+        return
+    if (found.Length() > 8) {                  ; far more than golf software leaves behind: wrong folder
+        Log("Restart: " found.Length() " other programs run from those folders (" names ") - left alone.")
+        return
+    }
+    ended := []
+    for i, pid in found {
+        Process, Close, %pid%
+        ended.Push(pid)
+    }
+    t0 := A_TickCount
+    Loop {
+        alive := 0
+        for i, pid in ended {
+            Process, Exist, %pid%
+            if (ErrorLevel)
+                alive++
+        }
+        if (!alive || A_TickCount - t0 > 5000)
+            break
+        Sleep, 300
+    }
+    Log("Restart: also ended " ended.Length() " leftover program(s) from those folders: " names (alive ? " (" alive " still running)" : "") ".")
+}
+
+; A program's folder, kept only when it is that program's own folder: never a
+; drive root, anything inside Windows, nor Program Files, ProgramData or the
+; user's own folders themselves (or anything above them).
+AddSimDir(dirs, path) {
+    if (path = "")
+        return
+    SplitPath, path,, dir
+    d := LowerStr(RTrim(dir, "\"))
+    if (StrLen(d) <= 3)
+        return
+    wd := LowerStr(RTrim(A_WinDir, "\"))
+    if (d = wd || SubStr(d, 1, StrLen(wd) + 1) = wd "\")     ; nothing inside Windows itself
+        return
+    EnvGet, pf86, ProgramFiles(x86)
+    EnvGet, pfw, ProgramW6432
+    EnvGet, pd, ProgramData
+    EnvGet, up, USERPROFILE
+    EnvGet, la, LOCALAPPDATA
+    EnvGet, ad, APPDATA
+    EnvGet, pub, PUBLIC
+    for i, r in [A_WinDir, A_ProgramFiles, pf86, pfw, pd, up, la, la "\Programs", ad, pub, A_Desktop, A_MyDocuments, up "\Downloads", A_Temp] {
+        r := LowerStr(RTrim(r, "\"))
+        if (r != "" && (r = d || SubStr(r, 1, StrLen(d) + 1) = d "\"))
+            return
+    }
+    for i, have in dirs
+        if (have = d)
+            return
+    dirs.Push(d)
+}
+
+InSimDir(dirs, path) {
+    p := LowerStr(path)
+    for i, d in dirs
+        if (SubStr(p, 1, StrLen(d) + 1) = d "\")
+            return true
+    return false
+}
+
+; Every running process id (EnumProcesses; no WMI, no administrator rights).
+AllPids() {
+    pids := [], cap := 2048
+    Loop, 4 {
+        VarSetCapacity(buf, cap * 4, 0)
+        if (!DllCall("psapi\EnumProcesses", "Ptr", &buf, "UInt", cap * 4, "UInt*", got))
+            return pids
+        if (got < cap * 4)
+            break
+        cap *= 2
+    }
+    Loop, % got // 4
+        pids.Push(NumGet(buf, (A_Index - 1) * 4, "UInt"))
+    return pids
 }
 
 ; Full path of a running program, readable even when it runs as administrator.
@@ -1315,6 +1449,14 @@ WaitOutUpdate() {
 DoConnectionFix() {
     global tries, MaxTries, OffSec, OnSec, ShellyIP
 
+    ; --- Already connected again (ProTee reconnected by itself, popup still up):
+    ;     no power-cycle, just close the popup and the Settings panel ---
+    if (StatusGood(ScanProTee())) {
+        Log("The connection popup is up but the status already reads FINDING BALL / READY FOR SHOT - closing it, no power-cycle.")
+        FinishConnect()
+        return true
+    }
+
     ; --- No Shelly configured: try the connection once, no power-cycle, fail quietly ---
     if (ShellyIP = "") {
         Log("No Shelly configured - clicking TRY CONNECTION (no power-cycle).")
@@ -1383,12 +1525,17 @@ WaitForConnect() {
 ; Status is good: close the troubleshooting popup, then close the Settings panel.
 FinishConnect() {
     Log("Status reached FINDING BALL / READY FOR SHOT.")
-    s := ScanProTee()
-    cl := FindCloseButton(s)
-    if (cl.found) {
+    Loop, 2 {
+        s := ScanProTee()
+        cl := FindCloseButton(s)
+        if (!cl.found)
+            break
         ClickLineObj(cl)
-        Log("Clicked popup CLOSE")
-        Sleep, 700
+        Log("Clicked popup CLOSE" (A_Index > 1 ? " again (the popup was still showing)" : ""))
+        Sleep, 900
+        s := ScanProTee()
+        if (!IsTroubleshootPopup(s))
+            break
     }
     CloseSettingsPage(ScanProTee())
 }
@@ -1398,31 +1545,212 @@ FinishConnect() {
 ; X at the panel's top-right. (The visible "CLOSE SETTINGS" button belongs to the
 ; see-through menu BEHIND the panel, so it is never touched.) Layered checks:
 ;   1) confirm the Settings panel is actually open (text fingerprint)
-;   2) locate the X by the ProTee window's top-right corner (~1% in),
-;      cross-checked against the "Settings" title row for the vertical position
-;   3) verify an icon glyph is actually drawn at that spot before clicking
+;   2) find the X: search the ProTee window's top-right corner, below the tab
+;      bar, for a drawn X shape (any resolution, any ProTee layout); the old
+;      fixed spot is only a fallback
+;   3) the window under that spot must be ProTee's own window
+;   4) after the click, read the window again: still open -> click again (3x)
 CloseSettingsPage(scan) {
-    global ProTeeTitle
-
     if (!IsSettingsPanel(scan)) {
         Log("Settings panel not detected; nothing to close.")
-        return false
+        return true
     }
+    Loop, 3 {
+        xp := LocateSettingsX(scan)
+        if (!xp.ok) {
+            Log("Could not find the Settings X (" xp.why "); leaving the panel open for now.")
+            return false
+        }
+        if (!PointIsProTee(xp.x, xp.y)) {
+            Log("The Settings X spot " xp.x "," xp.y " is not on the ProTee window - not clicking.")
+            return false
+        }
+        ClickAt(xp.x, xp.y)
+        Log("Clicked Settings X at " xp.x "," xp.y " (" xp.src ", click " A_Index " of 3).")
+        Sleep, 1200
+        scan := ScanProTee()
+        if (!IsSettingsPanel(scan)) {
+            Log("Settings panel closed.")
+            return true
+        }
+    }
+    Log("Settings panel still open after 3 clicks on its X.")
+    return false
+}
 
+; Where the Settings X is. Searches the ProTee window (or, without one, the
+; screen the "Settings" title is on) for the X; the 2.3.0 fixed spot + glyph
+; check stays as the last resort.
+LocateSettingsX(scan) {
+    global ProTeeTitle
     wr := (ProTeeTitle != "") ? FindProTeeWindow() : {found: false}
     st := FindLineExact(scan, "settings")
+    if (wr.found)
+        area := {x: wr.x, y: wr.y, w: wr.w, h: wr.h}
+    else if (st.found) {
+        mon := MonitorOf(st.x + st.w // 2, st.y + st.h // 2)
+        area := {x: mon.left, y: mon.top, w: mon.w, h: mon.h}
+    } else
+        return {ok: false, why: "no ProTee window and no Settings title on screen"}
+    g := FindXGlyph(area)
+    if (g.found)
+        return {ok: true, x: g.x, y: g.y, src: "X found in the top-right corner, " g.w "x" g.h " px"}
     xPos := ComputeXPos(wr, st)
-    if (!xPos.ok) {
-        Log("Could not determine the Settings X position; leaving panel open.")
-        return false
+    if (xPos.ok && SeesGlyph(xPos.x, xPos.y))
+        return {ok: true, x: xPos.x, y: xPos.y, src: xPos.src}
+    return {ok: false, why: "no X drawn in the top-right corner of " area.w "x" area.h " at " area.x "," area.y}
+}
+
+; Search the top-right corner of a ProTee area for the Settings X: the right 5%
+; (at least 60 px), from just under the tab bar to 15% down. Bright marks are
+; grouped; a group counts as the X only when it is a roughly square mark of
+; X size whose two diagonals and centre are lit and whose side midpoints are
+; dark - so letters (N, A, Y...), the pencil, dropdown arrows and round icons
+; never count. The rightmost X wins. Returns its centre in screen pixels.
+FindXGlyph(area) {
+    rw := Max(Round(area.w * 0.05), 60)
+    x0 := area.x + area.w - rw, y0 := area.y + Round(area.h * 0.035)
+    W := rw, H := Round(area.h * 0.15) - Round(area.h * 0.035)
+    if (W < 8 || H < 8 || !CapturePixels(x0, y0, W, H, px))
+        return {found: false}
+    n := W * H
+    VarSetCapacity(L, n, 0), VarSetCapacity(B, n, 0), VarSetCapacity(seen, n, 0)
+    VarSetCapacity(hist, 256 * 4, 0)
+    Loop, %n% {
+        c := NumGet(px, (A_Index - 1) * 4, "UInt")
+        v := (((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114) // 1000
+        NumPut(v, L, A_Index - 1, "UChar")
+        NumPut(NumGet(hist, v * 4, "UInt") + 1, hist, v * 4, "UInt")
     }
-    if (!SeesGlyph(xPos.x, xPos.y)) {
-        Log("No X glyph detected at " xPos.x "," xPos.y " - not clicking (panel may have closed).")
-        return false
+    ; background = median brightness of the corner; the X is far brighter
+    acc := 0, bg := 0
+    Loop, 256 {
+        acc += NumGet(hist, (A_Index - 1) * 4, "UInt")
+        if (acc * 2 >= n) {
+            bg := A_Index - 1
+            break
+        }
     }
-    ClickAt(xPos.x, xPos.y)
-    Log("Clicked Settings X at " xPos.x "," xPos.y " (" xPos.src ").")
-    return true
+    thr := Max(170, bg + 90)
+    Loop, %n%
+        if (NumGet(L, A_Index - 1, "UChar") >= thr)
+            NumPut(1, B, A_Index - 1, "UChar")
+    gmin := Max(6, Round(area.w * 0.003)), gmax := Round(area.w * 0.025)
+    best := {found: false}
+    idx := -1
+    Loop, %n% {
+        idx++
+        if (!NumGet(B, idx, "UChar") || NumGet(seen, idx, "UChar"))
+            continue
+        ; one group of touching bright pixels (8-neighbour flood fill)
+        NumPut(1, seen, idx, "UChar")
+        stack := [idx], cnt := 0
+        bx0 := W, by0 := H, bx1 := -1, by1 := -1
+        while (stack.Length()) {
+            k := stack.Pop(), cnt++
+            kx := Mod(k, W), ky := k // W
+            bx0 := Min(bx0, kx), bx1 := Max(bx1, kx), by0 := Min(by0, ky), by1 := Max(by1, ky)
+            Loop, 3 {
+                ny := ky + A_Index - 2
+                if (ny < 0 || ny >= H)
+                    continue
+                Loop, 3 {
+                    nx := kx + A_Index - 2
+                    if (nx < 0 || nx >= W)
+                        continue
+                    j := ny * W + nx
+                    if (NumGet(B, j, "UChar") && !NumGet(seen, j, "UChar")) {
+                        NumPut(1, seen, j, "UChar")
+                        stack.Push(j)
+                    }
+                }
+            }
+        }
+        bw := bx1 - bx0 + 1, bh := by1 - by0 + 1
+        if (cnt < 12 || bw < gmin || bh < gmin || bw > gmax || bh > gmax || by0 = 0)
+            continue
+        if (bw > 1.6 * bh || bh > 1.6 * bw)
+            continue
+        r := Max(1, Round(bw * 0.12))
+        d1 := 0, d2 := 0
+        Loop, 9 {
+            t := 0.1 + 0.8 * (A_Index - 1) / 8
+            if (XLit(B, W, H, Round(bx0 + t * (bw - 1)), Round(by0 + t * (bh - 1)), r))
+                d1++
+            if (XLit(B, W, H, Round(bx1 - t * (bw - 1)), Round(by0 + t * (bh - 1)), r))
+                d2++
+        }
+        mx := (bx0 + bx1) // 2, my := (by0 + by1) // 2
+        if (d1 < 7 || d2 < 7 || !XLit(B, W, H, mx, my, r))
+            continue
+        if (XLit(B, W, H, bx0, my, r) || XLit(B, W, H, bx1, my, r) || XLit(B, W, H, mx, by0, r) || XLit(B, W, H, mx, by1, r))
+            continue
+        cx := x0 + mx, cy := y0 + my
+        if (!best.found || cx > best.x || (cx = best.x && cy < best.y))
+            best := {found: true, x: cx, y: cy, w: bw, h: bh}
+    }
+    return best
+}
+
+; Is any bright pixel within r of (cx, cy) in the W x H mask?
+XLit(ByRef B, W, H, cx, cy, r) {
+    yy := cy - r
+    while (yy <= cy + r) {
+        if (yy >= 0 && yy < H) {
+            xx := cx - r
+            while (xx <= cx + r) {
+                if (xx >= 0 && xx < W && NumGet(B, yy * W + xx, "UChar"))
+                    return true
+                xx++
+            }
+        }
+        yy++
+    }
+    return false
+}
+
+; Copy a screen rectangle into buf as 32-bit pixels (0xRRGGBB per UInt, rows
+; top to bottom). One capture, read from memory - fast at any resolution.
+CapturePixels(x, y, w, h, ByRef buf) {
+    hdc := DllCall("GetDC", "Ptr", 0, "Ptr")
+    mdc := DllCall("CreateCompatibleDC", "Ptr", hdc, "Ptr")
+    hbm := DllCall("CreateCompatibleBitmap", "Ptr", hdc, "Int", w, "Int", h, "Ptr")
+    obm := DllCall("SelectObject", "Ptr", mdc, "Ptr", hbm, "Ptr")
+    DllCall("BitBlt", "Ptr", mdc, "Int", 0, "Int", 0, "Int", w, "Int", h
+                    , "Ptr", hdc, "Int", x, "Int", y, "UInt", 0x00CC0020)
+    DllCall("SelectObject", "Ptr", mdc, "Ptr", obm)
+    VarSetCapacity(bi, 40, 0)
+    NumPut(40, bi, 0, "UInt"), NumPut(w, bi, 4, "Int"), NumPut(-h, bi, 8, "Int")
+    NumPut(1, bi, 12, "UShort"), NumPut(32, bi, 14, "UShort")
+    VarSetCapacity(buf, w * h * 4, 0)
+    got := DllCall("GetDIBits", "Ptr", mdc, "Ptr", hbm, "UInt", 0, "UInt", h, "Ptr", &buf, "Ptr", &bi, "UInt", 0)
+    DllCall("DeleteObject", "Ptr", hbm)
+    DllCall("DeleteDC", "Ptr", mdc)
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", hdc)
+    return (got = h)
+}
+
+; Is the window under this point ProTee's own window (same program as the
+; ProTee window, or a window titled like it)? Guards every Settings-X click.
+PointIsProTee(x, y) {
+    global ProTeeTitle
+    h := DllCall("WindowFromPoint", "Int64", (y << 32) | (x & 0xFFFFFFFF), "Ptr")
+    if (!h)
+        return false
+    root := DllCall("GetAncestor", "Ptr", h, "UInt", 2, "Ptr")     ; GA_ROOT
+    if (root)
+        h := root
+    WinGetTitle, t, ahk_id %h%
+    tl := LowerStr(t)
+    if (InStr(tl, "united") || InStr(tl, "vx") || InStr(tl, "auto"))
+        return false
+    wr := (ProTeeTitle != "") ? FindProTeeWindow() : {found: false}
+    if (wr.found) {
+        WinGet, p1, PID, ahk_id %h%
+        WinGet, p2, PID, % "ahk_id " wr.hwnd
+        return (p1 && p1 = p2)
+    }
+    return (SubStr(tl, 1, 6) = "protee")
 }
 
 ; Work out where the close X is. Primary anchor = ProTee window top-right corner,
@@ -1598,9 +1926,17 @@ StatusGood(scan) {
     t := scan.lc
     return (InStr(t, "finding ball") || InStr(t, "ready for shot"))
 }
-IsSettingsPanel(scan) {
+; ProTee's Settings panel: its title plus words from its menu. strict = at
+; least two of them (used when nothing else says a Settings panel is expected).
+IsSettingsPanel(scan, strict := false) {
     t := scan.lc
-    return (InStr(t, "settings") && (InStr(t, "calibrate system") || InStr(t, "troubleshoot") || InStr(t, "game options") || InStr(t, "exit application")))
+    if (!InStr(t, "settings"))
+        return false
+    hits := 0
+    for i, w in ["calibrate system", "troubleshoot", "game options", "exit application", "club bag", "shot recording", "physics", "customize"]
+        if (InStr(t, w))
+            hits++
+    return hits >= (strict ? 2 : 1)
 }
 
 
@@ -2319,12 +2655,17 @@ LoadSettings() {
     IniRead, WaitConnected,     %IniFile%, Options, WaitConnected,  1
     IniRead, ConnectWaitSec,    %IniFile%, Timing, ConnectWaitSec,  120
     IniRead, ConnectRestarts,   %IniFile%, Recovery, ConnectRestarts, 1
+    IniRead, RestartSettleSec,  %IniFile%, Timing, RestartSettleSec, 10
     if ConnectWaitSec is not integer
         ConnectWaitSec := 120
     if (ConnectWaitSec < 20)
         ConnectWaitSec := 20
     if ConnectRestarts is not integer
         ConnectRestarts := 1
+    if RestartSettleSec is not integer
+        RestartSettleSec := 10
+    if (RestartSettleSec < 0 || RestartSettleSec > 120)
+        RestartSettleSec := 10
     for i, v in ["ShellyIP", "ShellyGen", "ProfileName", "ProTeeTitle", "AlertURL"]
         if (%v% = "ERROR")
             %v% := ""
@@ -2351,6 +2692,7 @@ WriteAllSettings() {
     IniWrite, %WaitConnected%,     %IniFile%, Options, WaitConnected
     IniWrite, %ConnectWaitSec%,    %IniFile%, Timing, ConnectWaitSec
     IniWrite, %ConnectRestarts%,   %IniFile%, Recovery, ConnectRestarts
+    IniWrite, %RestartSettleSec%,  %IniFile%, Timing, RestartSettleSec
     IniWrite, 1,                   %IniFile%, State, Configured
 }
 

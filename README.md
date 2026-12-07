@@ -28,9 +28,9 @@ When it runs, it works through the sequence on its own:
 5. Optionally clicks your player tab in ProTee (for example, your name) if you set one.
 6. Leaves GSPro focused at the range, parks the mouse out of the way in a corner, and resets the aim.
 
-If the ProTee United VX window still says "Waiting for LM to connect" after 2 minutes, the tool closes GSPro, the ProTee United VX window and ProTee Labs, starts ProTee Labs again (ProTee Labs opens GSPro, just like when the PC boots), and runs the clicks once more. If it still doesn't connect, it stops and sends your alert so you know the bay needs a look.
+If the ProTee United VX window still says "Waiting for LM to connect" after 2 minutes, the tool closes GSPro, the ProTee United VX window and ProTee Labs (plus anything still running from their folders), waits 10 seconds so everything has fully let go, starts ProTee Labs again (ProTee Labs opens GSPro, just like when the PC boots), and runs the clicks once more. If it still doesn't connect, it stops and sends your alert so you know the bay needs a look.
 
-If your launch monitor fails to connect, it can power-cycle the monitor through a Shelly smart plug and retry, so a flaky connection doesn't leave the bay dead in the morning.
+If ProTee shows its "failed to connect" window, the tool power-cycles the launch monitor through a Shelly smart plug (if you have one; it skips the power cycle when ProTee has already reconnected by itself), clicks Try Connection, waits for FINDING BALL or READY FOR SHOT, then closes the popup and ProTee's Settings panel with its small X in the top-right corner. It finds that X wherever it sits on your screen, checks the panel really closed, and clicks again if it didn't. A Settings panel that is still open once the launch monitor is ready is closed the same way before the tool finishes.
 
 It reads the screen using the OCR built into Windows, so it clicks the words that are actually on screen rather than firing blind clicks at fixed coordinates. That makes it tolerant of differences in layout, resolution, display scaling and load timing from one machine to the next.
 
@@ -121,7 +121,8 @@ The `.exe` isn't code-signed yet, so Windows SmartScreen may show a blue "Window
 - A small watchdog runs alongside it. `ESC` always stops the tool through the watchdog, even if the tool itself has frozen, and the watchdog closes the tool on its own if it stops responding.
 - It reads the ProTee United VX status straight from Windows, so it works even with GSPro covering that window, and reads it off the screen as a backup. A screen read only counts "Connected" when it sits on that window's own button row, and every "Connected" is checked a second time before anything is clicked. It never clicks that window.
 - If GSPro doesn't come back within 3 minutes of a restart, it stops and alerts instead of keeping the bay paused.
-- A restart closes only GSPro, the ProTee United VX window and ProTee Labs, and only happens once per startup.
+- A restart closes only GSPro, the ProTee United VX window and ProTee Labs, plus helpers still running from those programs' own folders (never Windows, a browser, Explorer, an AutoHotkey program or BA Remapper), and only happens once per startup.
+- It only clicks ProTee's Settings X when the window under that spot is ProTee's own window.
 - An overall timeout stops it if something is wrong, and it can alert you over a webhook.
 - The banner is pinned to the bottom strip, clear of every button it reads or clicks.
 

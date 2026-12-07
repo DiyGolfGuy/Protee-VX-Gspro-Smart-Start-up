@@ -16,7 +16,7 @@ exactly where to click, and wait for me to say what I see before the next step.
 
 If your AI cannot open links, download this file from the GitHub page and attach it to the chat instead.
 
-This guide matches **ProTee AutoStart 2.3.0**. If the code says something different from this guide, the code is
+This guide matches **ProTee AutoStart 2.3.1**. If the code says something different from this guide, the code is
 right.
 
 ---
@@ -125,10 +125,14 @@ until it is finished or gives up.
 8. **Restart if it never connects.** If it has not said Connected after 2 minutes, AutoStart restarts the golf
    software once (`ConnectRestarts`, 1). Banner: "Restarting the golf software - one moment". It:
    - finds GSPro, the ProTee United VX window and ProTee Labs by their window titles (never a browser, File
-     Explorer, Notepad, VS Code or any AutoHotkey program, and never itself),
+     Explorer, Notepad, VS Code, BA Remapper or any AutoHotkey program, and never itself),
    - asks each to close (GSPro first, ProTee Labs last), waits up to 8 seconds, ends whatever is still running,
      waits up to 5 more seconds,
-   - waits 3 seconds, then starts ProTee Labs again (ProTee Labs opens GSPro, like at boot),
+   - ends any other program still running from those programs' own folders (helpers with no window, crash
+     handlers). Never anything inside Windows, never a shared folder such as Program Files or the user's own
+     folders, never BA Remapper, and if more than 8 programs would match it leaves them all alone,
+   - waits 10 seconds (`RestartSettleSec`) so everything has fully let go, then starts ProTee Labs again (ProTee
+     Labs opens GSPro, like at boot),
    - starts the whole run over from step 5, with fresh timers.
    If neither the ProTee United VX window nor the GSPro main menu is back within 3 minutes of the restart, it stops
    with the alert "GSPro did not come back after AutoStart restarted ProTee Labs". If it still does not say
@@ -136,15 +140,27 @@ until it is finished or gives up.
    restart - bay needs a look". The launch monitor's power is not touched by this restart.
 9. **PRACTICE.** On the GSPro main menu (it recognises the menu by the words "practice" plus "local match",
    "challenges" or "online match") it clicks the **PRACTICE** tile. Works with the older menu and the new
-   November 2026 menu. With **Stop at the GSPro main menu** ticked, it stops here instead (see step 12).
+   November 2026 menu. With **Stop at the GSPro main menu** ticked, it stops here instead (see step 13).
 10. **PRACTICE RANGE.** On the practice screen it clicks the **GSPRO PRACTICE RANGE** tile (the lower tile, not the
     big heading, not ON COURSE PRACTICE, not ADDITIONAL RANGES).
 11. **Connection popup (any time).** If ProTee shows its connection popup (the words **failed to connect** or
-    **connection troubleshooting**), it runs the connection fix ([section 6](#6-the-shelly-plug-optional)): power
-    off and on with the Shelly plug if one is set, click **TRY CONNECTION**, wait for the status to read **FINDING
-    BALL** or **READY FOR SHOT**, click the popup's **CLOSE**, then close ProTee's Settings panel with its small X
-    at the top right. Banner: "Reconnecting the launch monitor - one moment".
-12. **Finish.** When the range is open (or the main menu is reached in stop-at-menu mode) **and** ProTee's status
+    **connection troubleshooting**), it runs the connection fix ([section 6](#6-the-shelly-plug-optional)). If
+    ProTee's status already reads FINDING BALL or READY FOR SHOT (it reconnected by itself), it skips straight to
+    closing the popup and the Settings panel, with no power cycle. Otherwise: power off and on with the Shelly plug
+    if one is set, click **TRY CONNECTION**, wait for the status to read **FINDING
+    BALL** or **READY FOR SHOT**, click the popup's **CLOSE** (again if the popup is still there), then close
+    ProTee's Settings panel with its small **X** at the top right. Banner: "Reconnecting the launch monitor - one
+    moment". How it closes the Settings panel:
+    - it searches the ProTee window's top-right corner (the right 5%, from just under the tab bar to 15% down) for
+      a drawn X shape, so it finds the X at any resolution (1080p, 4K...) and in older and newer ProTee Labs
+      layouts; letters, the pencil icon, arrows and round icons never count as the X,
+    - it only clicks when the window under that spot is ProTee's own window,
+    - after the click it reads the ProTee window again; if the Settings panel is still open it clicks again, up to
+      3 times.
+12. **Settings panel left open.** If ProTee's status already reads FINDING BALL or READY FOR SHOT but its Settings
+    panel is still open (with no popup), AutoStart closes it the same way before finishing (twice per run at
+    most; after that it finishes anyway). This needs the ProTee window to be found by its title.
+13. **Finish.** When the range is open (or the main menu is reached in stop-at-menu mode) **and** ProTee's status
     reads **FINDING BALL** or **READY FOR SHOT**:
     - If a **Profile / player tab** is set (for example "John"), it clicks that tab in ProTee once. It does not
       finish until it has found that tab; if the name never matches, it waits until the overall timeout.
@@ -203,7 +219,7 @@ Ask what matters for the request:
    File Explorer, extract the zip, then open PowerShell in that folder (in the folder, type `powershell` in the
    address bar and press Enter) and run:
    ```
-   Get-FileHash .\ProTeeAutoStart-Setup-2.3.0.exe
+   Get-FileHash .\ProTeeAutoStart-Setup-2.3.1.exe
    ```
    The long number must match the one in the release notes (capital or small letters do not matter).
 
@@ -394,6 +410,7 @@ at the end AutoStart clicks the middle of the banner's screen to bring GSPro to 
 | `[Options] FreezeKillSec` | 30 | If AutoStart stops responding to Windows this many seconds, the watchdog closes it. Values under 10 use 30. |
 | `[Recovery] MaxTries` | 3 | Power cycles tried (Shelly) before giving up with an alert. |
 | `[Recovery] ConnectRestarts` | 1 | Restarts allowed when the ProTee United VX window does not say Connected in time. `0` = no restart, alert straight away. |
+| `[Timing] RestartSettleSec` | 10 | In the restart: seconds to wait after everything is closed, before ProTee Labs is started again. 0 to 120; anything else uses 10. |
 | `[Timing] ScanGapMs` | 900 | Milliseconds between screen reads in the main loop. |
 | `[Shelly] Gen` | blank | Shelly generation, found by itself: `1` (Gen1) or `2` (Plus/Pro/Gen2 and newer). |
 | `[State] Configured` | (set on Save) | `1` once settings have been saved. Delete the line (or set `0`) to make Setup open on the next start. |
@@ -421,6 +438,7 @@ OverallTimeoutSec=600
 ScanGapMs=900
 ClickDelayMs=1000
 ConnectWaitSec=120
+RestartSettleSec=10
 [Recovery]
 MaxTries=3
 ConnectRestarts=1
@@ -450,6 +468,9 @@ Troubleshooting") because the VX needs its power turned off and on. A Shelly sma
 switched from the local network) between the wall and the VX's power lets AutoStart do that by itself.
 
 **What AutoStart does when the popup appears:**
+
+- **Status already FINDING BALL or READY FOR SHOT** (ProTee reconnected by itself): no power cycle, it just closes
+  the popup and the Settings panel.
 
 - **With a Shelly IP set:** plug off for `OffSec` (10 s), on, wait `OnSec` (5 s), click **TRY CONNECTION**, wait
   up to `ReconnectWaitSec` (45 s) for **FINDING BALL** or **READY FOR SHOT**. Connected: click the popup's
@@ -561,13 +582,14 @@ slimmer strip with the status line, no logo, QR code or advert.
   nothing (Ctrl+Shift+D still works); AutoStart's own moves, clicks and its A press still go through. It needs no administrator rights.
   It is lifted during a ProTee update (so someone can click a Windows permission box) and ends the moment
   AutoStart closes, however it closes.
-- **What it closes:** nothing, except in its restart: GSPro, the ProTee United VX window's program and ProTee Labs.
-  Never a browser, File Explorer, Notepad, VS Code or any AutoHotkey program. Other bay tools (control box software,
+- **What it closes:** nothing, except in its restart: GSPro, the ProTee United VX window's program and ProTee Labs,
+  plus helpers still running from those programs' own folders. Never anything inside Windows, a browser, File
+  Explorer, Notepad, VS Code, BA Remapper or any AutoHotkey program. Other bay tools (control box software,
   remappers, booking screens) are left alone.
 - **What it clicks:** only words it has recognised on the right screen (each step checks it is on the expected
-  GSPro or ProTee screen first), Windows' own Play button, and a few computed spots (the Settings X after checking
-  an icon is drawn there, the middle of GSPro's screen at the end, an empty spot of scenery in stop-at-menu mode).
-  Never the ProTee United VX window.
+  GSPro or ProTee screen first), Windows' own Play button, and a few computed spots (ProTee's Settings X once it
+  has found an X shape there and checked the window under it is ProTee's, the middle of GSPro's screen at the
+  end, an empty spot of scenery in stop-at-menu mode). Never the ProTee United VX window.
 
 ---
 
@@ -609,16 +631,23 @@ posting it anywhere public.
 | `ProTee United VX now says: ...` | The window's text changed (logged up to 8 times). |
 | `ProTee United VX says Connected after N s (read from ..., confirmed from ...)` | Connected, checked twice; GSPro clicks go ahead. "its status label" = asked of Windows; "a screen read of its window" / "the whole-screen read" = read off the screen. |
 | `ProTee United VX read Connected once ... but not on the second look` | A single misread or flicker; still waiting. |
-| `ProTee United VX did not say Connected within 120 s ... Restart 1 of 1` | The restart starts. Followed by `Restart: closing ...` and `Restart: started ProTee Labs again (...)`. |
+| `ProTee United VX did not say Connected within 120 s ... Restart 1 of 1` | The restart starts. Followed by `Restart: closing ...`, maybe `Restart: also ended N leftover program(s) from those folders: ...`, then `Restart: everything is closed - waiting 10 s before starting ProTee Labs again.` and `Restart: started ProTee Labs again (...)`. |
+| `Restart: N other programs run from those folders (...) - left alone.` | More than 8 programs matched, so none were ended (the folder is shared with other software). |
 | `Restart: could not close ... - it may be running as administrator.` | See section 12, "Administrator". |
 | `Clicked PRACTICE at x,y` / `Clicked PRACTICE RANGE tile (...) at x,y` | Menu clicks. |
 | `On the GSPro main menu but the PRACTICE tile was not located. GSPro text read as: ...` | It saw the menu but not the tile word; the text it read follows. |
 | `On practice-range screen but tile not located. GSPro text read as: ...` | Same for the range tile. |
 | `NOTE: ... was not readable inside the GSPro window itself, but the whole-screen read found it.` | Windows reported the GSPro window in the wrong place; usually screens with different scaling. Clicks still work. |
 | `GSPro main menu reached - stopping here (Stop at main menu is on).` | Stop-at-menu mode. |
-| `--- Connection fix attempt N of 3 ---`, `Shelly off -> OK (200)`, `Clicked TRY CONNECTION`, `Status reached FINDING BALL / READY FOR SHOT.`, `Clicked popup CLOSE`, `Clicked Settings X at ...` | The connection fix. |
+| `--- Connection fix attempt N of 3 ---`, `Shelly off -> OK (200)`, `Clicked TRY CONNECTION`, `Status reached FINDING BALL / READY FOR SHOT.`, `Clicked popup CLOSE` | The connection fix. |
+| `Clicked Settings X at x,y (X found in the top-right corner, 17x17 px, click 1 of 3).` then `Settings panel closed.` | ProTee's Settings panel was closed with its X, and a second read confirmed it. The size shows how big the X is on that screen. |
+| `Settings panel still open after 3 clicks on its X.` | Three checked clicks did not close it; see section 12, "ProTee's Settings panel stays open". |
+| `Could not find the Settings X (...)` | No X shape in the top-right corner of the ProTee window; the reason follows. |
+| `The Settings X spot x,y is not on the ProTee window - not clicking.` | Another window covers that corner; nothing was clicked. |
+| `ProTee's Settings panel is open while the launch monitor is ready - closing it (1 of 2).` | Step 12 of section 2: a Settings panel left open is being closed before finishing. |
 | `Shelly off -> FAILED (...)` | The plug did not answer; the reason follows. |
 | `No Shelly configured - clicking TRY CONNECTION (no power-cycle).` / `Not connected and no Shelly to power-cycle - stopping quietly.` | The fix without a plug. |
+| `The connection popup is up but the status already reads FINDING BALL / READY FOR SHOT - closing it, no power-cycle.` | ProTee had reconnected by itself; only the popup and the Settings panel are closed. |
 | `Clicked profile tab: John` | Player tab clicked. |
 | `Final: focused GSPro, parked cursor ..., pressed A to reset aim.` | Range finish. (`Final: stopped at the GSPro main menu ...` in stop-at-menu mode.) |
 | `=== Sequence complete ===` | Done; AutoStart closed. |
@@ -679,6 +708,15 @@ ProTee Labs window is hidden behind GSPro or minimised, AutoStart cannot see it.
 visible on a screen (for example a second screen), or check the **ProTee window title** setting is `ProTee`. If a
 **Profile / player tab** is set, its words must match the tab exactly as shown; Test Screen Read shows whether
 `[profile] John: FOUND`.
+
+**ProTee's Settings panel stays open after a reconnect.**
+Read the log lines from `Clicked popup CLOSE` on. `Settings panel closed.` means it was closed (if it shows again,
+ProTee opened it again). `Could not find the Settings X` means no X shape was seen in the top-right corner of the
+ProTee window: check the **ProTee window title** setting is `ProTee`, that ProTee Labs is full screen (its own
+Settings > General > FULL-SCREEN), and that nothing covers its top-right corner. `not on the ProTee window` means
+another window covers that corner. `still open after 3 clicks` means the clicks did not close it: raise **Pre-click
+pause (ms)** (for example 1500). A screenshot of the ProTee screen with the panel open, plus the log lines, is what
+a developer needs if none of that helps.
 
 **The player tab is not clicked.**
 The name must match the tab's text (capital letters do not matter). Test Screen Read lists it under TARGETS.
@@ -769,11 +807,12 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Banner | `InstallAssets`, `MaybeShowBanner`, `MonitorByIndex`, `ShowBannerOn`, `SetBannerStatus`, `BannerLayout`, `TextWidth`, `BannerDots` | Picks the screen, draws the banner, the status line and dots. |
 | Main loop | `RunSequence`, `ResetSequenceState` | The whole run (section 2), one pass per screen read. |
 | Connected wait | `ConnectorReady`, `ConnectorDesc`, `ConnectorStatus`, `ConnectorLabel`, `ConnectorScreenRead`, `ConnectorRowRead`, `LooksConnected`, `EditDistance`, `WindowResponds` | Reads the ProTee United VX window three ways, checks twice, starts the restart. |
-| Restart | `RestartSimApps`, `CloseSimApps`, `SimAppsAlive`, `SimApps`, `SimRole`, `ProcessPathOf`, `RememberProTeePath`, `SavedPath`, `LaunchProgram` | Finds GSPro / ProTee United VX / ProTee Labs by window title, closes them, starts ProTee Labs. `SimRole` holds the title rules and the never-close list. |
+| Restart | `RestartSimApps`, `CloseSimApps`, `CloseLeftovers`, `AddSimDir`, `InSimDir`, `AllPids`, `SimAppsAlive`, `SimApps`, `SimRole`, `NeverClose`, `ProcessPathOf`, `RememberProTeePath`, `SavedPath`, `LaunchProgram` | Finds GSPro / ProTee United VX / ProTee Labs by window title, closes them and their leftovers, waits `RestartSettleSec`, starts ProTee Labs. `SimRole` holds the title rules, `NeverClose` the never-close list, `AddSimDir` the folder safety rules. |
 | Watchdog | `StartWatchdog`, `RunWatchdog`, `WdEsc`, `WdCombo`, `EnforceSingleInstance` | The second copy that owns Esc and closes a frozen AutoStart. |
 | Mouse/keyboard pause | `LockInput`, `LockSwallow` | Swallows physical keys (all but Esc) and buttons; `BlockInput MouseMove`. |
 | ProTee update | `WaitOutUpdate` | Waits out an update, 90 s permission-box alert, 12 min limit. |
-| Connection fix | `DoConnectionFix`, `ClickTryConnection`, `WaitForConnect`, `FinishConnect`, `CloseSettingsPage`, `ComputeXPos`, `SeesGlyph`, `PixelColor`, `Lum` | Shelly power cycle, TRY CONNECTION, CLOSE, the Settings X (found at the ProTee window's top-right, clicked only if an icon is drawn there). |
+| Connection fix | `DoConnectionFix`, `ClickTryConnection`, `WaitForConnect`, `FinishConnect` | Shelly power cycle, TRY CONNECTION, the popup's CLOSE. |
+| Settings X | `CloseSettingsPage`, `LocateSettingsX`, `FindXGlyph`, `XLit`, `CapturePixels`, `PointIsProTee`, `ComputeXPos`, `SeesGlyph`, `PixelColor`, `Lum` | Closes ProTee's Settings panel: `FindXGlyph` searches the top-right corner for an X shape, `PointIsProTee` checks the window under it, `CloseSettingsPage` clicks and reads again (3 tries). `ComputeXPos` + `SeesGlyph` are the old fixed spot, used only if the search finds nothing. |
 | Finish | `FinishUp`, `MenuClickArea`, `MenuIdleClickPoint` | The final click, mouse park and A press; the empty-spot click in stop-at-menu mode. |
 | Screen fingerprints | `IsGSProConfig`, `IsGSProMenu`, `IsPracticeRangeScreen`, `IsTroubleshootPopup`, `StatusGood`, `IsSettingsPanel` | Which words prove which screen is showing (table below). |
 | Reading the screen | `WinRectByTitle`, `ScanWin`, `ScanScreen`, `ScanProTee`, `FindProTeeWindow`, `GSProWindowOpen`, `MonitorOf`, `OcrRegion` | Window positions by title; text reading of a window, a rectangle or all screens. |
@@ -801,10 +840,11 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Connection popup | `failed to connect` or `connection troubleshooting` | `IsTroubleshootPopup` |
 | TRY CONNECTION | a line containing `try connection` (or `try conn`) | `ClickTryConnection` |
 | Popup CLOSE | a line that is exactly `close` | `FindCloseButton` |
-| ProTee Settings panel | `settings` and one of `calibrate system`, `troubleshoot`, `game options`, `exit application` | `IsSettingsPanel` |
+| ProTee Settings panel | `settings` and one of `calibrate system`, `troubleshoot`, `game options`, `exit application`, `club bag`, `shot recording`, `physics`, `customize` (two of them for step 12 of section 2) | `IsSettingsPanel` |
+| Settings X | not words: a bright, roughly square mark in the ProTee window's top-right corner whose two diagonals and centre are lit and whose side midpoints are dark | `FindXGlyph` |
 | Ready (finish) | `finding ball` or `ready for shot` | `StatusGood` |
 | Player tab | a line that is exactly the name; else a line containing it | `FindTab` |
-| Windows it may close (restart only) | title contains `protee united`; title starts with `protee` (without `auto`); title `gspro` or `gspro configuration`, or starting `gspro` from a program named like gspro. Never chrome, msedge, firefox, opera, brave, iexplore, explorer, notepad, wordpad, code, autohotkey or proteeautostart | `SimRole` |
+| Windows it may close (restart only) | title contains `protee united`; title starts with `protee` (without `auto`); title `gspro` or `gspro configuration`, or starting `gspro` from a program named like gspro. Never chrome, msedge, firefox, opera, brave, iexplore, explorer, notepad, wordpad, code, autohotkey, proteeautostart or baremapper | `SimRole`, `NeverClose` |
 
 ---
 
