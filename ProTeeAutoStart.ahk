@@ -50,15 +50,26 @@
 ;       click the profile tab (e.g. JOHN), then make the GSPro range the active
 ;       window with a click, park the cursor in the corner, and press A to reset
 ;       the aim -> exit.
+;    RECOVERY, light to deep (NextRestart). One start uses each step once:
+;      a) the plain restart of 1b (no power-cycle),
+;      b) the full reset: everything closed, the VX power-cycled by the Shelly
+;         plug, ProTee Labs started again,
+;      c) alert + stop.
+;      Besides 1b, the ladder is also climbed when no GSPro window shows up
+;      within 3 minutes of the start or of a restart. It goes straight to (b)
+;      when the connection fix of step 4 has used up its power-cycles (one more
+;      attempt follows the reset), and when the overall timeout runs out before
+;      GSPro reached the range. Once GSPro is on the range nothing is closed
+;      any more. Unticking the Connected wait switches every restart off.
 ;    - The "ProTee United VX" window (General/Debug, "Not Ready") is NEVER
 ;      clicked. Its status label is read (asked of Windows first, read off the
 ;      screen if Windows doesn't expose it) and it is left open behind GSPro.
-;      Only the restart in 1b closes it.
+;      Only a restart closes it.
 ;    - ESC or Ctrl+Shift+D at any time during the sequence kills it instantly,
 ;      with or without the input lock. ESC is handled by a small watchdog copy
 ;      of this program, so it works even if AutoStart itself has frozen; the
 ;      watchdog also closes AutoStart on its own if it stops responding.
-;    - 3 failed reconnects or an overall timeout -> alert + stop.
+;    - Alert + stop only once the recovery above is used up.
 ;
 ;  Because it reads rendered text and gets back real coordinates, it is
 ;  independent of resolution, scale, and window position.
@@ -81,7 +92,8 @@
 ;
 ;  SHELLY IS OPTIONAL: if no Shelly IP is set, a failed-connect popup is handled
 ;  by just clicking TRY CONNECTION (no power-cycle); if that doesn't connect, the
-;  tool stops quietly. With a Shelly IP set, it power-cycles and retries.
+;  golf software is restarted once and it tries again, then the tool stops
+;  quietly. With a Shelly IP set, it power-cycles and retries.
 ;
 ;  LAUNCH MODEL:
 ;    - First run on a PC (nothing configured yet) -> opens the Setup window.
@@ -96,7 +108,9 @@
 ;
 ;  Settings + log:
 ;    Documents\BA Custom Products\ProTee Auto-Start\settings.ini
-;    Documents\BA Custom Products\ProTee Auto-Start\events.log
+;    Documents\BA Custom Products\ProTee Auto-Start\events.log   (2 MB, one older file kept)
+;    Documents\BA Custom Products\ProTee Auto-Start\failures\    (pictures of a failed start:
+;                                         newest 12, 30 days at most)
 ; ============================================================================
 
 #NoEnv
@@ -141,6 +155,9 @@ global ConnectRestarts   := 1         ; restarts allowed before giving up and al
 global RestartSettleSec  := 10        ; restart: pause after everything is closed, before ProTee Labs starts again
 global RestartPowerCycle := 1         ; 1 = if the plain restart(s) didn't help: one more, with a Shelly power-cycle of the launch monitor
 global WarnRestartSec    := 20        ; ProTee's "connector could not be found" warning: restart this long after it shows
+global GSProWaitSec      := 180       ; no GSPro window at all this long after the start (or after a restart) -> next restart
+global TabWaitSec        := 45        ; everything is ready but the profile tab isn't found this long -> finish without it
+global FailurePictures   := 1         ; 1 = save a picture of the golf software's screens when a start fails (0 = never)
 
 ; --- sequence state ---
 global playClicked := false, practiceClicked := false, rangeClicked := false
@@ -158,6 +175,11 @@ global gReports := 0             ; failure reports written by this copy (capped,
 global connWarnTick := 0         ; when ProTee's "connector could not be found" warning was first seen this run
 global warnOkClicks := 0         ; times its OK was clicked once the connector was Connected
 global gShellyAlerted := false   ; "Shelly plug unreachable" goes out once per start
+global gsproWaitTick := 0        ; last moment a GSPro window was on screen (or the run / restart began)
+global tabWaitTick := 0, tabSkipped := false   ; profile tab: when the wait for it began / finished without it
+global gPicSets := 0             ; picture sets saved by this copy (capped, see FailureReport)
+global gResetPowerTick := 0      ; when the full reset switched the launch monitor back on (0 = not, or already used)
+global gsUpdTick := 0, gsUpdMs := 0   ; GSPro's own update download: when it was first seen / time waited on it so far
 global dbgRangeLogged := false
 global dbgMenuLogged := false
 global dbgFallbackLogged := false
@@ -179,6 +201,7 @@ EnforceSingleInstance()
 
 FileCreateDir, %SettingsDir%
 RotateLog()
+PruneFailurePictures(SettingsDir "\failures")
 LoadSettings()
 InstallAssets()
 
@@ -213,7 +236,7 @@ return
 
 KillNow:
     Log("ESC pressed - sequence aborted by user.")
-    ExitApp
+    Quit()
 return
 
 
@@ -522,17 +545,66 @@ RunSequence() {
         MaybeShowBanner()
         if ((A_TickCount - startTick - pausedMs) > OverallTimeoutSec * 1000) {
             Log("Overall timeout reached.")
+            ; GSPro never got to the range (or the menu): the last resort before
+            ; giving up is the full reset - everything closed, the launch monitor
+            ; power-cycled, ProTee Labs started again. Once GSPro IS there, the
+            ; bay may be in use, so nothing is closed any more.
+            if (!(rangeClicked || menuReady)
+                && NextRestart("The start did not finish in " OverallTimeoutSec " s.", true))
+                continue
             Alert("ProTee startup sequence timed out - needs a look")
-            ExitApp
+            Quit()
         }
-        ; After a restart, GSPro (or the connector) must be back within 3 minutes;
+        ; After a restart, GSPro (or the connector) must be back within GSProWaitSec;
         ; don't keep the bay paused until the overall timeout.
-        if (connRelaunchTick && (A_TickCount - connRelaunchTick) > 180000) {
+        if (connRelaunchTick && (A_TickCount - connRelaunchTick) > GSProWaitSec * 1000) {
+            if (NextRestart("GSPro did not come back within " GSProWaitSec " s of the restart."))
+                continue
             Alert("GSPro did not come back after AutoStart restarted ProTee Labs - bay needs a look")
-            ExitApp
+            Quit()
+        }
+        ; First launch: no GSPro window of any kind for GSProWaitSec (it normally
+        ; shows within half a minute) -> the restart ladder. A GSPro window that
+        ; is there but stuck is left to the overall timeout above.
+        if (!connRelaunchTick && !playClicked && !cfgSeenTick && !connWaitStart && !connOk) {
+            if (GSProWindowOpen() || WinRectByTitle("gspro configuration").found)
+                gsproWaitTick := A_TickCount
+            else if ((A_TickCount - gsproWaitTick) > GSProWaitSec * 1000
+                  && NextRestart("GSPro has not opened " GSProWaitSec " s after the start."))
+                continue
         }
 
+        loopTick := A_TickCount
         full := ScanScreen()        ; one all-monitors read per loop
+
+        ; --- 0a) GSPro is downloading its own update ("Downloading update - DO NOT
+        ;     CLOSE", "Downloading: 45%"). That can take minutes and must never be
+        ;     cut short: while it shows, no clock runs - not the overall timer, not
+        ;     the wait for GSPro or for Connected - so no restart can happen. Capped
+        ;     at 20 minutes in all, so a download that hangs is still dealt with.
+        if (!rangeClicked && !menuReady && gsUpdMs < 20 * 60000 && GSProUpdating(full)) {
+            if (!gsUpdTick) {
+                gsUpdTick := A_TickCount
+                Log("GSPro is downloading an update - waiting for it. Nothing is restarted while it runs.")
+                SetBannerStatus("GSPro is installing an update - one moment")
+            }
+            Sleep, 2000
+            el := A_TickCount - loopTick
+            pausedMs += el, gsUpdMs += el
+            gsproWaitTick := A_TickCount
+            if (connWaitStart)
+                connWaitStart += el
+            if (connRelaunchTick)
+                connRelaunchTick += el
+            if (connWarnTick)
+                connWarnTick += el
+            continue
+        }
+        if (gsUpdTick) {
+            Log("GSPro's update download is no longer showing after " (A_TickCount - gsUpdTick) // 1000 " s - carrying on.")
+            gsUpdTick := 0
+            SetBannerStatus("Getting the bay ready")
+        }
 
         ; --- 0) UPDATE PROMPT (earliest, highest priority) ---
         upd := FindLine(full, "download update")
@@ -546,6 +618,7 @@ RunSequence() {
                 connRelaunchTick := A_TickCount
             if (connWarnTick)
                 connWarnTick := A_TickCount
+            gsproWaitTick := A_TickCount
             SetBannerStatus("Getting the bay ready")
             continue
         }
@@ -734,6 +807,7 @@ RunSequence() {
                 connRelaunchTick := A_TickCount
             if (connWarnTick)
                 connWarnTick := A_TickCount
+            gsproWaitTick := A_TickCount
             Sleep, 500
             continue
         }
@@ -775,11 +849,20 @@ RunSequence() {
                     Sleep, 800
                     continue
                 }
+                ; Everything else is ready. A tab that isn't there (renamed, or a
+                ; typo in Setup) must not hold the bay until the overall timeout.
+                if (!tabWaitTick)
+                    tabWaitTick := A_TickCount
+                else if (!tabSkipped && (A_TickCount - tabWaitTick) > TabWaitSec * 1000) {
+                    tabSkipped := true
+                    Log("The profile tab """ ProfileName """ was not found on the ProTee window in " TabWaitSec " s - finishing without it. Check the name in Setup.")
+                }
             }
-            if (johnClicked || ProfileName = "") {
+            if (johnClicked || tabSkipped || ProfileName = "") {
                 FinishUp(menuReady)
+                RememberProTeePath(SimApps())
                 Log("=== Sequence complete ===")
-                ExitApp
+                Quit()
             }
         }
 
@@ -796,6 +879,39 @@ ResetSequenceState() {
     dbgUpdLogged := false, dbgFallbackLogged := false, dbgPlayLogged := false
     connOk := false, connWaitStart := 0, connLastText := "", connLogs := 0
     cfgSeenTick := 0, settingsCloses := 0, connWarnTick := 0, warnOkClicks := 0
+    gsproWaitTick := A_TickCount, tabWaitTick := 0, tabSkipped := false
+    gsUpdTick := 0, gsUpdMs := 0
+}
+
+; Every end of a run goes through here. The mouse and keyboard are given back
+; and the banner removed BEFORE the program closes, so a slow close can never
+; keep the bay paused; the window title tells the watchdog the run is over.
+Quit() {
+    global gInputLocked
+    if (gInputLocked)
+        LockInput(false)
+    Gui, Banner:Destroy
+    DllCall("SetWindowText", "Ptr", A_ScriptHwnd, "Str", "BA AutoStart finished")
+    ExitApp
+}
+
+; The restart ladder, shared by everything that can go wrong. Returns true when
+; a restart was started (the run begins again from GSPro's start), false when
+; none is left.
+;   lastResort = false: the next step - the plain restart(s) first, the one
+;                       with a power-cycle of the launch monitor last.
+;   lastResort = true : straight to the last step (the full reset).
+NextRestart(why, lastResort := false) {
+    global connRestarts, ConnectRestarts
+    allowed := ConnRestartsAllowed()
+    if (connRestarts >= allowed)
+        return false
+    connRestarts := lastResort ? allowed : connRestarts + 1
+    deep := connRestarts > ConnectRestarts          ; the plain restart(s) are used up
+    Log(why " Restart " connRestarts " of " allowed (deep ? ", this time with a power-cycle of the launch monitor" : "")
+      . ": closing GSPro, the connector and ProTee Labs, then starting ProTee Labs again.")
+    RestartSimApps(deep)
+    return true
 }
 
 
@@ -869,27 +985,24 @@ ConnectorReady(full, atPlay := false) {
     warnDue := connWarnTick && connRestarts < allowed && (A_TickCount - connWarnTick >= WarnRestartSec * 1000)
     if (!warnDue && A_TickCount - connWaitStart < ws * 1000)
         return false
-    if (connRestarts < allowed) {
-        connRestarts++
-        deep := connRestarts > ConnectRestarts      ; the plain restart(s) are used up
-        Log((warnDue ? "ProTee's connector warning has been up " (A_TickCount - connWarnTick) // 1000 " s and ProTee United VX still does not say Connected"
-                     : "ProTee United VX did not say Connected within " ws " s") " (it says: " desc ")."
-          . " Restart " connRestarts " of " allowed (deep ? ", this time with a power-cycle of the launch monitor" : "")
-          . ": closing GSPro, the connector and ProTee Labs, then starting ProTee Labs again.")
-        RestartSimApps(deep)
+    if (NextRestart((warnDue ? "ProTee's connector warning has been up " (A_TickCount - connWarnTick) // 1000 " s and ProTee United VX still does not say Connected"
+                             : "ProTee United VX did not say Connected within " ws " s") " (it says: " desc ")."))
         return false
-    }
     Alert("ProTee United VX never said Connected"
         . (allowed > ConnectRestarts ? ", even after a restart and a restart with a power-cycle" : allowed > 0 ? ", even after a restart" : "")
         . " - bay needs a look")
-    ExitApp
+    Quit()
 }
 
 ; Restarts a start may use: the plain ones, plus one with a power-cycle of the
-; launch monitor when a Shelly plug is set and that step is switched on.
+; launch monitor when a Shelly plug is set and that step is switched on. None
+; at all when the Connected wait is unticked in Setup (that box is the switch
+; for the restarts).
 ConnRestartsAllowed() {
-    global ConnectRestarts, RestartPowerCycle, ShellyIP
-    return ConnectRestarts + ((ConnectRestarts > 0 && RestartPowerCycle && ShellyIP != "") ? 1 : 0)
+    global ConnectRestarts, RestartPowerCycle, ShellyIP, WaitConnected
+    if (!WaitConnected || ConnectRestarts < 1)
+        return 0
+    return ConnectRestarts + ((RestartPowerCycle && ShellyIP != "") ? 1 : 0)
 }
 
 ConnectorDesc(cs) {
@@ -1048,19 +1161,19 @@ ConnectorLabel(hwnd) {
 ; them, then start ProTee Labs again - it opens GSPro, just like at boot - and
 ; run the clicks from the top. The launch monitor itself is left alone.
 RestartSimApps(powerCycle := false) {
-    global connRelaunchTick, RestartSettleSec, OnSec
+    global connRelaunchTick, RestartSettleSec, OnSec, gResetPowerTick
     SetBannerStatus("Restarting the golf software - one moment")
     apps := SimApps()
     RememberProTeePath(apps)
     protee := (apps.protee != "") ? apps.protee : SavedPath("ProTeeLabsPath")
     if (protee = "") {                     ; can't start it again -> leave everything as it is
-        Alert("ProTee United VX did not connect and AutoStart can't find ProTee Labs to restart it - bay needs a look")
-        ExitApp
+        Alert("AutoStart can't find ProTee Labs to restart it - bay needs a look")
+        Quit()
     }
     left := CloseSimApps(apps)
     if (left.protee) {
-        Alert("ProTee United VX did not connect and AutoStart could not close ProTee Labs to restart it - bay needs a look")
-        ExitApp
+        Alert("AutoStart could not close ProTee Labs to restart it - bay needs a look")
+        Quit()
     }
     CloseLeftovers(apps, protee)
     settle := RestartSettleSec
@@ -1072,8 +1185,11 @@ RestartSimApps(powerCycle := false) {
         if (pc = "unreachable") {
             Log("Restart: the Shelly plug can't be reached - going on with the restart without the power-cycle.")
             ShellyUnreachableAlert()
-        } else if (pc = "ok" && OnSec > settle)
-            settle := OnSec                ; give the launch monitor its start-up time
+        } else if (pc = "ok") {
+            gResetPowerTick := A_TickCount
+            if (OnSec > settle)
+                settle := OnSec            ; give the launch monitor its start-up time
+        }
     }
     Log("Restart: everything is closed - waiting " settle " s before starting ProTee Labs again.")
     Sleep, % settle * 1000
@@ -1405,6 +1521,17 @@ RunWatchdog(mainPid, mainHwnd, freezeSec) {
         now := A_TickCount
         hungMs := ok ? 0 : hungMs + (now - last)
         last := now
+        ; The run is over (Quit renamed the window: mouse, keyboard and banner are
+        ; already given back) but the program is not closing: end it after 5 s.
+        if (hungMs >= 5000) {
+            VarSetCapacity(mt, 128, 0)
+            DllCall("GetWindowText", "Ptr", mainHwnd + 0, "Str", mt, "Int", 60)
+            if (mt = "BA AutoStart finished") {
+                Log("Watchdog: AutoStart had finished but did not close by itself - closed it.")
+                Process, Close, %gWdPid%
+                ExitApp
+            }
+        }
         if (hungMs >= freezeSec * 1000) {
             Log("Watchdog: AutoStart stopped responding for " freezeSec " seconds - closed it so the bay is not left stuck.")
             Process, Close, %gWdPid%
@@ -1512,7 +1639,7 @@ WaitOutUpdate() {
             Log("Update wait exceeded 12 min - giving up.")
             Alert("ProTee update did not complete - needs a look")
             pausedMs += (A_TickCount - t0)
-            ExitApp
+            Quit()
         }
         Sleep, 3000
         s := ScanScreen()
@@ -1529,7 +1656,7 @@ WaitOutUpdate() {
         if (!alerted && el > 90000 && !WinRectByTitle("gspro").found) {
             alerted := true
             Log("Update stalled ~90s - possible UAC prompt on the secure desktop.")
-            Alert("Update may be waiting on a Windows permission box - click Yes on the sim PC")
+            Alert("Update may be waiting on a Windows permission box - click Yes on the sim PC", false)
         }
     }
 }
@@ -1548,7 +1675,7 @@ PowerCycleShelly() {
             return "ok"
         Sleep, 2000
     }
-    Alert("Shelly plug switched the launch monitor OFF and does not answer to switch it back ON - check the plug")
+    Alert("Shelly plug switched the launch monitor OFF and does not answer to switch it back ON - check the plug", false)
     return "left off"
 }
 
@@ -1557,11 +1684,11 @@ ShellyUnreachableAlert() {
     if (gShellyAlerted)
         return
     gShellyAlerted := true
-    Alert("Shelly plug unreachable - check IP / power")
+    Alert("Shelly plug unreachable - check IP / power", false)
 }
 
 DoConnectionFix() {
-    global tries, MaxTries, OffSec, OnSec, ShellyIP
+    global tries, MaxTries, OffSec, OnSec, ShellyIP, ReconnectWaitSec, gResetPowerTick
 
     ; --- Already connected again (ProTee reconnected by itself, popup still up):
     ;     no power-cycle, just close the popup and the Settings panel ---
@@ -1571,7 +1698,8 @@ DoConnectionFix() {
         return true
     }
 
-    ; --- No Shelly configured: try the connection once, no power-cycle, fail quietly ---
+    ; --- No Shelly configured: try the connection, no power-cycle. Still not
+    ;     connected -> the restart, if one is left; then stop quietly ---
     if (ShellyIP = "") {
         Log("No Shelly configured - clicking TRY CONNECTION (no power-cycle).")
         ClickTryConnection()
@@ -1579,10 +1707,25 @@ DoConnectionFix() {
             FinishConnect()
             return true
         }
+        if (NextRestart("Not connected after TRY CONNECTION, and no Shelly plug is set to power-cycle the launch monitor.", true))
+            return false
         Log("Not connected and no Shelly to power-cycle - stopping quietly.")
         FailureReport("Not connected after TRY CONNECTION, no Shelly plug set - stopped without an alert")
-        ExitApp        ; silent: no alert
+        Quit()        ; silent: no alert
     }
+
+    ; --- The full reset switched the launch monitor off and on less than 90 s
+    ;     ago: it may simply still be starting. Another power-cycle now would
+    ;     only start that over, so try the connection once without one first ---
+    if (gResetPowerTick && (A_TickCount - gResetPowerTick) < 90000) {
+        Log("The launch monitor was power-cycled " (A_TickCount - gResetPowerTick) // 1000 " s ago in the restart - clicking TRY CONNECTION without another power-cycle first.")
+        gResetPowerTick := 0
+        if (ClickTryConnection() && WaitForConnect(ReconnectWaitSec < 30 ? ReconnectWaitSec : 30)) {
+            FinishConnect()
+            return true
+        }
+    }
+    gResetPowerTick := 0
 
     ; --- Shelly configured: power-cycle first, then TRY CONNECTION, up to MaxTries ---
     tries++
@@ -1598,9 +1741,11 @@ DoConnectionFix() {
             tries := 0
             return true
         }
+        if (NextRestart("Not connected after TRY CONNECTION, and the Shelly plug can't be reached to power-cycle the launch monitor.", true))
+            return false
         Log("Not connected, and the Shelly plug can't be reached to power-cycle it - stopping.")
         FailureReport("Not connected after TRY CONNECTION, Shelly plug unreachable - stopped")
-        ExitApp
+        Quit()
     }
     Sleep, % OnSec * 1000
 
@@ -1610,37 +1755,58 @@ DoConnectionFix() {
         tries := 0
         return true
     }
+    ; The launch monitor may simply have needed longer to start than ProTee's
+    ; own try lasted: click TRY CONNECTION once more, without another
+    ; power-cycle, before the next (heavier) attempt.
+    if (ClickTryConnection("again, without another power-cycle")
+        && WaitForConnect(ReconnectWaitSec < 30 ? ReconnectWaitSec : 30)) {
+        FinishConnect()
+        tries := 0
+        return true
+    }
 
     Log("Still not connected after attempt " tries ".")
     if (tries >= MaxTries) {
-        Alert("VX failed to reconnect after " MaxTries " tries - needs manual help")
-        ExitApp
+        ; Last resort before giving up: the full reset. After it the launch
+        ; monitor gets one more attempt.
+        if (NextRestart("The launch monitor did not reconnect after " MaxTries " power-cycles.", true)) {
+            tries := (MaxTries > 1) ? MaxTries - 1 : 0
+            return false
+        }
+        Alert("VX failed to reconnect after " MaxTries " tries" (ConnRestartsAllowed() ? ", even after a full restart" : "") " - needs manual help")
+        Quit()
     }
     return false
 }
 
-ClickTryConnection() {
+; Returns true when the button was found and clicked. With `note` set (the
+; second click of an attempt) a missing button is not worth a log line.
+ClickTryConnection(note := "") {
     s := ScanProTee()
     tc := FindLine(s, "try connection")
     if (!tc.found)
         tc := FindLine(s, "try conn")
     if (tc.found) {
         ClickLineObj(tc)
-        Log("Clicked TRY CONNECTION")
-    } else {
-        Log("TRY CONNECTION not found; will keep watching.")
+        Log("Clicked TRY CONNECTION" (note != "" ? " (" note ")" : ""))
+        return true
     }
+    if (note = "")
+        Log("TRY CONNECTION not found; will keep watching.")
+    return false
 }
 
-WaitForConnect() {
+WaitForConnect(maxSec := 0) {
     global ReconnectWaitSec
+    if (maxSec <= 0)
+        maxSec := ReconnectWaitSec
     waited := 0
     Loop {
         Sleep, 1500
         waited += 1500
         if (StatusGood(ScanProTee()))
             return true
-        if (waited >= ReconnectWaitSec * 1000)
+        if (waited >= maxSec * 1000)
             return false
     }
 }
@@ -2043,6 +2209,13 @@ IsPracticeRangeScreen(scan) {
           || InStr(t, "head to the range")
           || InStr(t, "additional ranges")
           || (InStr(t, "practice") && InStr(t, "range")) )
+}
+; GSPro's launcher while it downloads a GSPro update. Its plain "Looking for
+; updates" / "Checking for updates" check is NOT this: that shows at every start.
+GSProUpdating(scan) {
+    t := scan.lc
+    return (InStr(t, "do not close") || InStr(t, "downloading update") || InStr(t, "starting download")
+         || InStr(t, "grabbing version") || RegExMatch(t, "downloading:? *\d+ *%")) ? true : false
 }
 IsTroubleshootPopup(scan) {
     t := scan.lc
@@ -2576,18 +2749,26 @@ HttpGet(url) {
 ;  quiet stops, a Settings panel that would not close, ESC, a freeze), one block
 ;  goes into events.log with everything needed to see what happened: version,
 ;  Windows, every screen, the settings, how far the run got, the windows that
-;  were open, the golf software found, and every line of text read off each
-;  screen with its position. A picture of each screen is saved beside the log
-;  (failures\ folder, newest 40 kept). Nothing leaves the PC.
-;  Works for any number of screens and any resolution: each screen is read and
-;  pictured on its own, from the rectangle Windows reports for it.
+;  were open, the golf software found, and every line of text read off the
+;  screens it looks at, with its position.
+;  Kept small and private on purpose:
+;   - only the main screen and the screens holding the golf software are read
+;     and pictured (ReportScreens); a TV or a second desktop is left out;
+;   - a window's title is only written for the golf software;
+;   - a picture is saved only when the run stops (not for an alert the run
+;     survives), made smaller first, at most 2 sets per start; the folder keeps
+;     the newest 12 pictures and none older than 30 days (PruneFailurePictures);
+;     FailurePictures=0 in settings.ini switches pictures off altogether;
+;   - the log itself turns over at 2 MB (RotateLog).
+;  Nothing leaves the PC.
 ;  withText = false: no screen reading (used where the reader itself may be
 ;  the problem, and by the watchdog copy, which must stay light).
+;  pictures = false: the run goes on after this report, so no picture.
 ; ===========================================================================
-FailureReport(reason, withText := true) {
+FailureReport(reason, withText := true, pictures := true) {
     global
     local r, cnt, prim, m, mLeft, mTop, mRight, mBottom, i, n, id, t, pid, path, exe, x, y, w, h, mm, shown
-    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el
+    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el, scr, k, golf
     if (++gReports > 6)                    ; a loop of failures must not flood the log or the disk
         return
     FormatTime, stamp, , yyyyMMdd-HHmmss
@@ -2599,7 +2780,7 @@ FailureReport(reason, withText := true) {
         el := startTick ? (A_TickCount - startTick) // 1000 : 0
         r .= "Run so far (" el " s" (pausedMs ? ", " pausedMs // 1000 " s of it on an update" : "") "): Play " YN(playClicked)
            . ", PRACTICE " YN(practiceClicked) ", range " YN(rangeClicked) ", main menu reached (stop-at-menu) " YN(menuReady)
-           . ", ProTee United VX Connected " YN(connOk) ", restarts used " connRestarts ", power-cycle tries " tries
+           . ", ProTee United VX Connected " YN(connOk) ", restarts used " connRestarts " of " ConnRestartsAllowed() ", power-cycle tries " tries
            . ", Settings-panel closes " settingsCloses ", profile tab " YN(johnClicked) "`n"
     } else
         r .= "Written by the watchdog copy (the main copy was closed first; the run's own lines are above).`n"
@@ -2627,7 +2808,10 @@ FailureReport(reason, withText := true) {
         SplitPath, path, exe
         WinGetPos, x, y, w, h, ahk_id %id%
         WinGet, mm, MinMax, ahk_id %id%
-        r .= "  """ SubStr(t, 1, 70) """ [" exe "] " w "x" h " at " x "," y (mm = -1 ? " (minimized)" : "") "`n"
+        ; A window's title is only written for the golf software; any other
+        ; program is listed by its program name, size and place alone.
+        golf := (SimRole(t, exe) != "" || InStr(t, "ProTee Auto-Start"))
+        r .= "  " (golf ? """" SubStr(t, 1, 70) """ " : "") "[" exe "] " w "x" h " at " x "," y (mm = -1 ? " (minimized)" : "") "`n"
         if (++shown >= 25)
             break
     }
@@ -2645,17 +2829,35 @@ FailureReport(reason, withText := true) {
     r .= "`n"
     wr := (ProTeeTitle != "") ? FindProTeeWindow() : {found: false}
     r .= "ProTee window (title contains """ ProTeeTitle """): " (wr.found ? """" wr.title """ " wr.w "x" wr.h " at " wr.x "," wr.y : "NOT found") "`n"
-    ; --- pictures, one per screen ---
-    pics := ""
-    FileCreateDir, %dir%
-    Loop, %cnt% {
-        SysGet, m, Monitor, %A_Index%
-        f := dir "\fail-" stamp "-screen" A_Index ".jpg"
-        ok := SaveScreenPicture(mLeft, mTop, mRight - mLeft, mBottom - mTop, f)
-        pics .= (pics = "" ? "" : ", ") (ok ? "fail-" stamp "-screen" A_Index ".jpg" : "screen " A_Index " could not be saved")
+    ; --- which screens are looked at: the main one and every one that holds a
+    ;     window of the golf software. Any other screen is left out of the
+    ;     pictures and of the text below. ---
+    scr := ReportScreens(apps, wr)
+    r .= "Screens in this report:"
+    for k in scr
+        r .= " " k
+    r .= " (the main screen and the ones with the golf software)`n"
+    ; --- pictures: one per such screen, made smaller, and only when the run
+    ;     stops here; never more than 2 sets per start ---
+    if (!FailurePictures)
+        r .= "Pictures: switched off (settings.ini, [Recovery] FailurePictures=0)`n"
+    else if (!pictures)
+        r .= "Pictures: none (the run goes on after this)`n"
+    else if (gPicSets >= 2)
+        r .= "Pictures: none (2 sets were already saved this start)`n"
+    else {
+        gPicSets++
+        pics := ""
+        FileCreateDir, %dir%
+        for k in scr {
+            SysGet, m, Monitor, %k%
+            f := dir "\fail-" stamp "-screen" k ".jpg"
+            ok := SaveScreenPicture(mLeft, mTop, mRight - mLeft, mBottom - mTop, f)
+            pics .= (pics = "" ? "" : ", ") (ok ? "fail-" stamp "-screen" k ".jpg" : "screen " k " could not be saved")
+        }
+        r .= "Pictures (folder " dir "): " pics "`n"
     }
-    r .= "Pictures (folder " dir "): " pics "`n"
-    PruneFailurePictures(dir, 40)
+    PruneFailurePictures(dir)
     ; --- what the reader sees, screen by screen ---
     if (withText) {
         cs := ConnectorStatus()
@@ -2663,19 +2865,19 @@ FailureReport(reason, withText := true) {
         pt := ScanProTee()
         r .= "ProTee read: connection popup " YN(IsTroubleshootPopup(pt)) ", status FINDING BALL / READY FOR SHOT " YN(StatusGood(pt))
            . ", Settings panel " YN(IsSettingsPanel(pt)) ", connector-not-found warning " YN(IsConnectorWarning(pt)) "`n"
-        Loop, %cnt% {
-            SysGet, m, Monitor, %A_Index%
+        for k in scr {
+            SysGet, m, Monitor, %k%
             o := OcrRegion(mLeft, mTop, mRight - mLeft, mBottom - mTop)
             lines := 0
             for i, ln in o.lines
                 lines++
-            r .= "Text read on screen " A_Index " (" lines " lines; left,top widthxheight | text):`n"
+            r .= "Text read on screen " k " (" lines " lines; left,top widthxheight | text):`n"
             for i, ln in o.lines {
-                if (i > 160) {
-                    r .= "  ... " (lines - 160) " more lines`n"
+                if (i > 120) {
+                    r .= "  ... " (lines - 120) " more lines`n"
                     break
                 }
-                r .= "  " ln.x "," ln.y " " ln.w "x" ln.h " | " SubStr(ln.text, 1, 160) "`n"
+                r .= "  " ln.x "," ln.y " " ln.w "x" ln.h " | " SubStr(ln.text, 1, 120) "`n"
             }
         }
     }
@@ -2691,7 +2893,7 @@ YN(v) {
 ; reported as set or blank: the log is something people share.
 SettingsLine() {
     global
-    return "wait for Connected " (WaitConnected ? "on" : "off") " (" ConnectWaitSec " s, restarts " ConnectRestarts ", then one with a power-cycle " (RestartPowerCycle ? "on" : "off") ", settle " RestartSettleSec " s" ", warning grace " WarnRestartSec " s)"
+    return "wait for Connected " (WaitConnected ? "on" : "off") " (" ConnectWaitSec " s, restarts " ConnectRestarts ", then one with a power-cycle " (RestartPowerCycle ? "on" : "off") ", settle " RestartSettleSec " s" ", warning grace " WarnRestartSec " s, GSPro given " GSProWaitSec " s to open), failure pictures " (FailurePictures ? "on" : "off")
          . ", stop at main menu " (StopAtMenu ? "on" : "off") ", pause mouse/keyboard " (LockInputWhileRunning ? "on" : "off")
          . ", banner " BannerMon ", ProTee title """ ProTeeTitle """, profile tab " (ProfileName != "" ? """" ProfileName """" : "blank")
          . ", Shelly " (ShellyIP != "" ? "set (gen " (ShellyGen != "" ? ShellyGen : "?") ", " MaxTries " tries, off " OffSec " s, on " OnSec " s)" : "blank")
@@ -2713,22 +2915,63 @@ RunHeader() {
     return s "`n  Settings: " SettingsLine()
 }
 
-; One screen rectangle -> a JPEG file (quality 75; a 4K screen is about 1 MB).
+; The screens a failure report looks at: the main one, and every one that holds
+; a window of the golf software (GSPro, ProTee United VX, ProTee Labs). Returned
+; as {screen number: true}. Other screens - a TV with adverts, a second desktop
+; - are nobody's business here and are left out.
+ReportScreens(apps, wr) {
+    SysGet, prim, MonitorPrimary
+    scr := {}
+    scr[prim] := true
+    for i, p in apps.list {
+        for j, id in p.wins {
+            WinGet, mm, MinMax, ahk_id %id%
+            if (mm = -1)
+                continue
+            WinGetPos, x, y, w, h, ahk_id %id%
+            if (w > 0 && h > 0 && (k := ScreenNumberAt(x + w // 2, y + h // 2)))
+                scr[k] := true
+        }
+    }
+    if (wr.found && (k := ScreenNumberAt(wr.x + wr.w // 2, wr.y + wr.h // 2)))
+        scr[k] := true
+    return scr
+}
+
+ScreenNumberAt(x, y) {
+    SysGet, cnt, MonitorCount
+    Loop, %cnt% {
+        SysGet, m, Monitor, %A_Index%
+        if (x >= mLeft && x < mRight && y >= mTop && y < mBottom)
+            return A_Index
+    }
+    return 0
+}
+
+; One screen rectangle -> a JPEG file, made smaller first: the longer side is
+; at most 1920 pixels (a 4K screen is halved), quality 60. Typically 150 to
+; 400 KB a picture.
 SaveScreenPicture(x, y, w, h, file) {
     if (w <= 0 || h <= 0)
         return false
     hbm := HBitmapFromScreen(x, y, w, h)
     if (!hbm)
         return false
+    big := (w > h) ? w : h
+    tw := w, th := h
+    if (big > 1920)
+        tw := Round(w * 1920 / big), th := Round(h * 1920 / big)
     hMod := DllCall("LoadLibrary", "Str", "gdiplus", "Ptr")
     VarSetCapacity(si, 24, 0), NumPut(1, si, 0, "UInt")
-    st := 1, tok := 0, bmp := 0
+    st := 1, tok := 0, bmp := 0, small := 0
     if (!DllCall("gdiplus\GdiplusStartup", "Ptr*", tok, "Ptr", &si, "Ptr", 0)) {
         if (!DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "Ptr", hbm, "Ptr", 0, "Ptr*", bmp) && bmp) {
+            if (tw != w)
+                DllCall("gdiplus\GdipGetImageThumbnail", "Ptr", bmp, "UInt", tw, "UInt", th, "Ptr*", small, "Ptr", 0, "Ptr", 0)
             VarSetCapacity(enc, 16, 0), VarSetCapacity(qg, 16, 0), VarSetCapacity(q, 4, 0)
             DllCall("ole32\CLSIDFromString", "WStr", "{557CF401-1A04-11D3-9A73-0000F81EF32E}", "Ptr", &enc)   ; JPEG encoder
             DllCall("ole32\CLSIDFromString", "WStr", "{1D5BE4B5-FA4A-452D-9CDD-5DB35105E7EB}", "Ptr", &qg)    ; "quality"
-            NumPut(75, q, 0, "UInt")
+            NumPut(60, q, 0, "UInt")
             VarSetCapacity(ep, 24 + 2 * A_PtrSize, 0)          ; EncoderParameters with one parameter
             NumPut(1, ep, 0, "UInt")
             DllCall("RtlMoveMemory", "Ptr", &ep + A_PtrSize, "Ptr", &qg, "Ptr", 16)
@@ -2736,7 +2979,9 @@ SaveScreenPicture(x, y, w, h, file) {
             NumPut(4, ep, A_PtrSize + 20, "UInt")              ; of type long
             NumPut(&q, ep, A_PtrSize + 24, "Ptr")
             FileDelete, %file%
-            st := DllCall("gdiplus\GdipSaveImageToFile", "Ptr", bmp, "WStr", file, "Ptr", &enc, "Ptr", &ep)
+            st := DllCall("gdiplus\GdipSaveImageToFile", "Ptr", small ? small : bmp, "WStr", file, "Ptr", &enc, "Ptr", &ep)
+            if (small)
+                DllCall("gdiplus\GdipDisposeImage", "Ptr", small)
             DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
         }
         DllCall("gdiplus\GdiplusShutdown", "Ptr", tok)
@@ -2745,22 +2990,34 @@ SaveScreenPicture(x, y, w, h, file) {
     return (st = 0 && FileExist(file) != "")
 }
 
-; Keep the newest `keep` failure pictures, delete older ones.
-PruneFailurePictures(dir, keep) {
+; Failure pictures never pile up: the newest 12 are kept, and none older than
+; 30 days. Runs at every start and after every report.
+PruneFailurePictures(dir, keep := 12, maxDays := 30) {
     list := ""
     Loop, Files, %dir%\fail-*.jpg
         list .= A_LoopFileName "`n"
     Sort, list, R                          ; names start with the date and time: newest first
     Loop, Parse, list, `n
-        if (A_LoopField != "" && A_Index > keep)
+    {
+        if (A_LoopField = "")
+            continue
+        old := false
+        if (RegExMatch(A_LoopField, "^fail-(\d{8})-(\d{6})", d)) {
+            age := A_Now
+            EnvSub, age, % d1 d2, Days
+            old := (age > maxDays)
+        }
+        if (A_Index > keep || old)
             FileDelete, %dir%\%A_LoopField%
+    }
 }
 
-; events.log is kept: past 4 MB it becomes events-previous.log and a new one starts.
+; events.log is kept small: past 2 MB it becomes events-previous.log (replacing the
+; older one) and a new one starts, so the two together stay under about 4 MB.
 RotateLog() {
     global LogFile, SettingsDir
     FileGetSize, sz, %LogFile%
-    if (sz != "" && sz > 4 * 1024 * 1024)
+    if (sz != "" && sz > 2 * 1024 * 1024)
         FileMove, %LogFile%, %SettingsDir%\events-previous.log, 1
 }
 
@@ -2768,7 +3025,8 @@ RotateLog() {
 ; ===========================================================================
 ;  ALERT + LOG
 ; ===========================================================================
-Alert(msg) {
+; stops = false: the run goes on after this alert, so its report carries no picture.
+Alert(msg, stops := true) {
     global AlertURL
     Log("ALERT: " msg)
     TrayTip, ProTee Auto-Start, %msg%, 20, 3
@@ -2777,7 +3035,7 @@ Alert(msg) {
         u .= (InStr(u, "?") ? "&" : "?") "source=ProTeeAutoStart&msg=" UriEncode(msg)
         HttpGet(u)
     }
-    FailureReport(msg)                 ; after the alert has gone out: what was on the screens
+    FailureReport(msg, true, stops)    ; after the alert has gone out: what was on the screens
 }
 
 Log(msg) {
@@ -3027,6 +3285,8 @@ LoadSettings() {
     IniRead, RestartSettleSec,  %IniFile%, Timing, RestartSettleSec, 10
     IniRead, RestartPowerCycle, %IniFile%, Recovery, RestartPowerCycle, 1
     IniRead, WarnRestartSec,    %IniFile%, Timing, WarnRestartSec, 20
+    IniRead, GSProWaitSec,      %IniFile%, Timing, GSProWaitSec, 180
+    IniRead, FailurePictures,   %IniFile%, Recovery, FailurePictures, 1
     if ConnectWaitSec is not integer
         ConnectWaitSec := 120
     if (ConnectWaitSec < 20)
@@ -3042,6 +3302,11 @@ LoadSettings() {
         WarnRestartSec := 20
     if (WarnRestartSec < 5 || WarnRestartSec > 120)
         WarnRestartSec := 20
+    if GSProWaitSec is not integer
+        GSProWaitSec := 180
+    if (GSProWaitSec < 60 || GSProWaitSec > 600)
+        GSProWaitSec := 180
+    FailurePictures := (FailurePictures = 0) ? 0 : 1
     for i, v in ["ShellyIP", "ShellyGen", "ProfileName", "ProTeeTitle", "AlertURL"]
         if (%v% = "ERROR")
             %v% := ""
@@ -3071,6 +3336,8 @@ WriteAllSettings() {
     IniWrite, %RestartSettleSec%,  %IniFile%, Timing, RestartSettleSec
     IniWrite, %RestartPowerCycle%, %IniFile%, Recovery, RestartPowerCycle
     IniWrite, %WarnRestartSec%,    %IniFile%, Timing, WarnRestartSec
+    IniWrite, %GSProWaitSec%,      %IniFile%, Timing, GSProWaitSec
+    IniWrite, %FailurePictures%,   %IniFile%, Recovery, FailurePictures
     IniWrite, 1,                   %IniFile%, State, Configured
 }
 
