@@ -26,7 +26,11 @@
 ;       it, where it stays open. Not Connected within 2 min -> close GSPro, the
 ;       connector and ProTee Labs (and any leftover program from their folders),
 ;       wait 10 s, start ProTee Labs again (it opens GSPro, just like at boot)
-;       and run the clicks once more; still not -> alert + stop.
+;       and run the clicks once more. Still not, and a Shelly plug is set ->
+;       the same once more, with the VX power-cycled while everything is
+;       closed. Still not -> alert + stop. ProTee Labs' warning "GSPro's ProTee
+;       VX connector could not be found" brings the next restart forward to
+;       20 s after it shows; once Connected, its OK is clicked.
 ;    2. GSPro main menu             -> click the PRACTICE tile
 ;    3. GSPro practice screen       -> click the PRACTICE RANGE tile
 ;                                      (the lower tile, NOT the big heading,
@@ -135,6 +139,8 @@ global WaitConnected     := 1         ; 1 = no GSPro click until the ProTee Unit
 global ConnectWaitSec    := 120       ; how long to wait for Connected before restarting everything
 global ConnectRestarts   := 1         ; restarts allowed before giving up and alerting
 global RestartSettleSec  := 10        ; restart: pause after everything is closed, before ProTee Labs starts again
+global RestartPowerCycle := 1         ; 1 = if the plain restart(s) didn't help: one more, with a Shelly power-cycle of the launch monitor
+global WarnRestartSec    := 20        ; ProTee's "connector could not be found" warning: restart this long after it shows
 
 ; --- sequence state ---
 global playClicked := false, practiceClicked := false, rangeClicked := false
@@ -149,6 +155,9 @@ global cfgSeenTick := 0          ; when the GSPro Configuration dialog was first
 global settingsCloses := 0       ; times this run the loop tried to close a Settings panel left open
 global gVersion := "2.3.2"
 global gReports := 0             ; failure reports written by this copy (capped, see FailureReport)
+global connWarnTick := 0         ; when ProTee's "connector could not be found" warning was first seen this run
+global warnOkClicks := 0         ; times its OK was clicked once the connector was Connected
+global gShellyAlerted := false   ; "Shelly plug unreachable" goes out once per start
 global dbgRangeLogged := false
 global dbgMenuLogged := false
 global dbgFallbackLogged := false
@@ -535,6 +544,8 @@ RunSequence() {
                 connWaitStart := A_TickCount
             if (connRelaunchTick)
                 connRelaunchTick := A_TickCount
+            if (connWarnTick)
+                connWarnTick := A_TickCount
             SetBannerStatus("Getting the bay ready")
             continue
         }
@@ -721,6 +732,8 @@ RunSequence() {
                 connWaitStart := A_TickCount
             if (connRelaunchTick)
                 connRelaunchTick := A_TickCount
+            if (connWarnTick)
+                connWarnTick := A_TickCount
             Sleep, 500
             continue
         }
@@ -735,6 +748,21 @@ RunSequence() {
             Log("ProTee's Settings panel is open while the launch monitor is ready - closing it (" settingsCloses " of 2).")
             CloseSettingsPage(pt)
             continue
+        }
+
+        ; --- 2c) ProTee's "connector could not be found" warning is still up
+        ;     although the connector is Connected (it linked up after the warning
+        ;     came): click its OK so the ProTee screen is left clean.
+        if (warnOkClicks < 2 && pt.HasKey("win") && (connOk || !WaitConnected) && IsConnectorWarning(pt)) {
+            okb := FindWarningOk(pt)
+            if (okb.found && PointIsProTee(okb.x + okb.w // 2, okb.y + okb.h // 2)) {
+                warnOkClicks++
+                ClickLineObj(okb)
+                Log("Clicked OK on ProTee's connector warning (ProTee United VX is Connected)"
+                  . (okb.how = "position" ? " - the button's text was not read, so by its place under the warning, at " (okb.x + okb.w // 2) "," (okb.y + okb.h // 2) "." : "."))
+                Sleep, 800
+                continue
+            }
         }
 
         ; --- 3) done: status good AND range (or menu) up -> click profile tab -> exit ---
@@ -767,7 +795,7 @@ ResetSequenceState() {
     johnClicked := false, dbgRangeLogged := false, dbgMenuLogged := false
     dbgUpdLogged := false, dbgFallbackLogged := false, dbgPlayLogged := false
     connOk := false, connWaitStart := 0, connLastText := "", connLogs := 0
-    cfgSeenTick := 0, settingsCloses := 0
+    cfgSeenTick := 0, settingsCloses := 0, connWarnTick := 0, warnOkClicks := 0
 }
 
 
@@ -777,15 +805,20 @@ ResetSequenceState() {
 ;  clicked in GSPro before that: the first GSPro click brings GSPro to the front
 ;  and drops the connector window behind it, where it stays open. If it hasn't
 ;  said Connected within ConnectWaitSec, GSPro, the connector and ProTee Labs are
-;  closed and started again (ConnectRestarts times); after that -> alert + stop.
+;  closed and started again (ConnectRestarts times). Still not Connected and a
+;  Shelly plug is set -> one more restart, this time with a power-cycle of the
+;  launch monitor while everything is closed (RestartPowerCycle). After that ->
+;  alert + stop. ProTee Labs' own "connector could not be found" warning brings
+;  the next restart forward to WarnRestartSec after it shows.
 ;  The red "Not Ready" button is ignored: it stays red until a ball is down.
 ; ===========================================================================
 ConnectorReady(full, atPlay := false) {
-    global WaitConnected, ConnectWaitSec, ConnectRestarts
-    global connOk, connWaitStart, connRestarts, connLastText, connLogs, connRelaunchTick
+    global WaitConnected, ConnectWaitSec, ConnectRestarts, WarnRestartSec
+    global connOk, connWaitStart, connRestarts, connLastText, connLogs, connRelaunchTick, connWarnTick
     if (!WaitConnected || connOk)
         return true
     ws := (ConnectWaitSec + 0 >= 20) ? ConnectWaitSec + 0 : 120       ; a blank or odd entry in Setup -> 120
+    allowed := ConnRestartsAllowed()
     cs := ConnectorStatus(full)
     if (cs.connected) {
         ; Look twice before trusting it: a fresh read a moment later must say
@@ -823,17 +856,40 @@ ConnectorReady(full, atPlay := false) {
             Log("ProTee United VX now says: " desc)
     }
     SetBannerStatus("Waiting for the launch monitor to connect")
-    if (A_TickCount - connWaitStart < ws * 1000)
+    ; ProTee Labs' own warning "GSPro's ProTee VX connector could not be found":
+    ; ProTee Labs has given up looking for the connector, so the rest of the
+    ; wait would be wasted. A short grace in case it links up anyway, then the
+    ; restart (if one is left).
+    if (!connWarnTick && IsConnectorWarning(full)) {
+        connWarnTick := A_TickCount
+        Log("ProTee Labs shows its warning that GSPro's ProTee VX connector could not be found."
+          . (connRestarts < allowed ? " If ProTee United VX still does not say Connected in " WarnRestartSec " s, the golf software is restarted."
+                                            : " No restart is left - waiting out the rest of the " ws " s."))
+    }
+    warnDue := connWarnTick && connRestarts < allowed && (A_TickCount - connWarnTick >= WarnRestartSec * 1000)
+    if (!warnDue && A_TickCount - connWaitStart < ws * 1000)
         return false
-    if (connRestarts < ConnectRestarts) {
+    if (connRestarts < allowed) {
         connRestarts++
-        Log("ProTee United VX did not say Connected within " ws " s (it says: " desc ")."
-          . " Restart " connRestarts " of " ConnectRestarts ": closing GSPro, the connector and ProTee Labs, then starting ProTee Labs again.")
-        RestartSimApps()
+        deep := connRestarts > ConnectRestarts      ; the plain restart(s) are used up
+        Log((warnDue ? "ProTee's connector warning has been up " (A_TickCount - connWarnTick) // 1000 " s and ProTee United VX still does not say Connected"
+                     : "ProTee United VX did not say Connected within " ws " s") " (it says: " desc ")."
+          . " Restart " connRestarts " of " allowed (deep ? ", this time with a power-cycle of the launch monitor" : "")
+          . ": closing GSPro, the connector and ProTee Labs, then starting ProTee Labs again.")
+        RestartSimApps(deep)
         return false
     }
-    Alert("ProTee United VX never said Connected" (ConnectRestarts > 0 ? ", even after a restart" : "") " - bay needs a look")
+    Alert("ProTee United VX never said Connected"
+        . (allowed > ConnectRestarts ? ", even after a restart and a restart with a power-cycle" : allowed > 0 ? ", even after a restart" : "")
+        . " - bay needs a look")
     ExitApp
+}
+
+; Restarts a start may use: the plain ones, plus one with a power-cycle of the
+; launch monitor when a Shelly plug is set and that step is switched on.
+ConnRestartsAllowed() {
+    global ConnectRestarts, RestartPowerCycle, ShellyIP
+    return ConnectRestarts + ((ConnectRestarts > 0 && RestartPowerCycle && ShellyIP != "") ? 1 : 0)
 }
 
 ConnectorDesc(cs) {
@@ -991,8 +1047,8 @@ ConnectorLabel(hwnd) {
 ; still running from their folders), give Windows RestartSettleSec to let go of
 ; them, then start ProTee Labs again - it opens GSPro, just like at boot - and
 ; run the clicks from the top. The launch monitor itself is left alone.
-RestartSimApps() {
-    global connRelaunchTick, RestartSettleSec
+RestartSimApps(powerCycle := false) {
+    global connRelaunchTick, RestartSettleSec, OnSec
     SetBannerStatus("Restarting the golf software - one moment")
     apps := SimApps()
     RememberProTeePath(apps)
@@ -1007,8 +1063,20 @@ RestartSimApps() {
         ExitApp
     }
     CloseLeftovers(apps, protee)
-    Log("Restart: everything is closed - waiting " RestartSettleSec " s before starting ProTee Labs again.")
-    Sleep, % RestartSettleSec * 1000
+    settle := RestartSettleSec
+    if (powerCycle) {
+        ; The plain restart didn't help: with everything closed, switch the launch
+        ; monitor off and on as well, so ProTee Labs comes back to a fresh one.
+        Log("Restart: power-cycling the launch monitor with the Shelly plug while everything is closed.")
+        pc := PowerCycleShelly()
+        if (pc = "unreachable") {
+            Log("Restart: the Shelly plug can't be reached - going on with the restart without the power-cycle.")
+            ShellyUnreachableAlert()
+        } else if (pc = "ok" && OnSec > settle)
+            settle := OnSec                ; give the launch monitor its start-up time
+    }
+    Log("Restart: everything is closed - waiting " settle " s before starting ProTee Labs again.")
+    Sleep, % settle * 1000
     LaunchProgram(protee)
     Log("Restart: started ProTee Labs again (" protee ") - it opens GSPro.")
     ResetSequenceState()
@@ -1467,9 +1535,33 @@ WaitOutUpdate() {
 }
 
 
+; Shelly off, wait OffSec, on. Returns "ok", "unreachable" (OFF never got
+; through, so nothing was switched) or "left off" (OFF worked, ON did not after
+; 4 tries: the launch monitor has no power - alerted here).
+PowerCycleShelly() {
+    global OffSec
+    if (!ShellySet("off"))
+        return "unreachable"
+    Sleep, % OffSec * 1000
+    Loop, 4 {
+        if (ShellySet("on"))
+            return "ok"
+        Sleep, 2000
+    }
+    Alert("Shelly plug switched the launch monitor OFF and does not answer to switch it back ON - check the plug")
+    return "left off"
+}
+
+ShellyUnreachableAlert() {
+    global gShellyAlerted
+    if (gShellyAlerted)
+        return
+    gShellyAlerted := true
+    Alert("Shelly plug unreachable - check IP / power")
+}
+
 DoConnectionFix() {
     global tries, MaxTries, OffSec, OnSec, ShellyIP
-    static shellyAlerted := false
 
     ; --- Already connected again (ProTee reconnected by itself, popup still up):
     ;     no power-cycle, just close the popup and the Settings panel ---
@@ -1495,14 +1587,11 @@ DoConnectionFix() {
     ; --- Shelly configured: power-cycle first, then TRY CONNECTION, up to MaxTries ---
     tries++
     Log("--- Connection fix attempt " tries " of " MaxTries " ---")
-    if (!ShellySet("off")) {
+    if (PowerCycleShelly() = "unreachable") {
         ; The plug can't be reached: say so, but still try the connection the
         ; way a bay without a plug does, so a reachable VX can still come up.
         Log("Shelly OFF failed - cannot reach plug. Clicking TRY CONNECTION without a power-cycle.")
-        if (!shellyAlerted) {
-            shellyAlerted := true
-            Alert("Shelly plug unreachable - check IP / power")
-        }
+        ShellyUnreachableAlert()
         ClickTryConnection()
         if (WaitForConnect()) {
             FinishConnect()
@@ -1513,8 +1602,6 @@ DoConnectionFix() {
         FailureReport("Not connected after TRY CONNECTION, Shelly plug unreachable - stopped")
         ExitApp
     }
-    Sleep, % OffSec * 1000
-    ShellySet("on")
     Sleep, % OnSec * 1000
 
     ClickTryConnection()
@@ -1965,6 +2052,47 @@ StatusGood(scan) {
     t := scan.lc
     return (InStr(t, "finding ball") || InStr(t, "ready for shot"))
 }
+; ProTee Labs' warning box: "GSPro's ProTee VX connector could not be found. If
+; the ProTee VX option is not available in the GSPro connector window, ...".
+IsConnectorWarning(scan) {
+    t := scan.lc
+    return (InStr(t, "connector could not be found")
+         || (InStr(t, "could not be found") && InStr(t, "gspro connector"))) ? true : false
+}
+
+; The OK button of that warning. First choice: a line that is just "OK", below
+; the warning's first line, not far under it and not off to one side of it.
+; If the text reader did not give the two letters on the button, work the spot
+; out from the warning's own text: the button sits centred under it, 8.7 text
+; lines below the first line (the same at every screen size).
+FindWarningOk(scan) {
+    wl := FindLine(scan, "could not be found")
+    if (!wl.found)
+        return {found: false}
+    best := {found: false}
+    for i, ln in scan.lines {
+        t := LowerStr(Trim(ln.text, " .`t"))
+        if (t != "ok" && t != "0k")
+            continue
+        cx := ln.x + ln.w // 2
+        if (ln.y <= wl.y || ln.y - wl.y > 22 * wl.h || cx < wl.x - wl.w // 4 || cx > wl.x + wl.w + wl.w // 4)
+            continue
+        if (!best.found || ln.y < best.y)
+            best := {found: true, x: ln.x, y: ln.y, w: ln.w, h: ln.h, text: ln.text, how: "read"}
+    }
+    if (best.found)
+        return best
+    pitch := Round(wl.h * 1.4)
+    for i, ln in scan.lines {                ; the warning's second line gives the real line spacing
+        if (ln.y > wl.y && ln.y - wl.y < 3 * wl.h && InStr(LowerStr(ln.text), "not available")) {
+            pitch := ln.y - wl.y
+            break
+        }
+    }
+    cx := wl.x + wl.w // 2, cy := wl.y + wl.h // 2 + Round(8.7 * pitch)
+    return {found: true, x: cx - 10, y: cy - 8, w: 20, h: 16, text: "OK", how: "position"}
+}
+
 ; ProTee's Settings panel: its title plus words from its menu. strict = at
 ; least two of them (used when nothing else says a Settings panel is expected).
 IsSettingsPanel(scan, strict := false) {
@@ -2534,7 +2662,7 @@ FailureReport(reason, withText := true) {
         r .= "ProTee United VX window: " ConnectorDesc(cs) (cs.window ? " (read from " (cs.via != "" ? cs.via : "nothing readable") ")" : "") "`n"
         pt := ScanProTee()
         r .= "ProTee read: connection popup " YN(IsTroubleshootPopup(pt)) ", status FINDING BALL / READY FOR SHOT " YN(StatusGood(pt))
-           . ", Settings panel " YN(IsSettingsPanel(pt)) "`n"
+           . ", Settings panel " YN(IsSettingsPanel(pt)) ", connector-not-found warning " YN(IsConnectorWarning(pt)) "`n"
         Loop, %cnt% {
             SysGet, m, Monitor, %A_Index%
             o := OcrRegion(mLeft, mTop, mRight - mLeft, mBottom - mTop)
@@ -2563,7 +2691,7 @@ YN(v) {
 ; reported as set or blank: the log is something people share.
 SettingsLine() {
     global
-    return "wait for Connected " (WaitConnected ? "on" : "off") " (" ConnectWaitSec " s, restarts " ConnectRestarts ", settle " RestartSettleSec " s)"
+    return "wait for Connected " (WaitConnected ? "on" : "off") " (" ConnectWaitSec " s, restarts " ConnectRestarts ", then one with a power-cycle " (RestartPowerCycle ? "on" : "off") ", settle " RestartSettleSec " s" ", warning grace " WarnRestartSec " s)"
          . ", stop at main menu " (StopAtMenu ? "on" : "off") ", pause mouse/keyboard " (LockInputWhileRunning ? "on" : "off")
          . ", banner " BannerMon ", ProTee title """ ProTeeTitle """, profile tab " (ProfileName != "" ? """" ProfileName """" : "blank")
          . ", Shelly " (ShellyIP != "" ? "set (gen " (ShellyGen != "" ? ShellyGen : "?") ", " MaxTries " tries, off " OffSec " s, on " OnSec " s)" : "blank")
@@ -2712,6 +2840,7 @@ ShowGUI:
     Gui, Main:Add, Edit, xm y+4 vBannerMon w240, %BannerMon%
 
     Gui, Main:Add, Checkbox, xm y+12 w380 vWaitConnected Checked%WaitConnected%, Wait for the ProTee United VX window to say Connected before clicking GSPro (if it doesn't in time, close and reopen GSPro and ProTee once)
+    Gui, Main:Add, Checkbox, xm y+8 w380 vRestartPowerCycle Checked%RestartPowerCycle%, If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor (needs the Shelly plug)
     Gui, Main:Add, Checkbox, xm y+8 vStopAtMenu Checked%StopAtMenu%, Stop at the GSPro main menu (don't open the practice range)
     Gui, Main:Add, Checkbox, xm y+8 w380 vLockInputWhileRunning Checked%LockInputWhileRunning%, Pause the mouse and keyboard while it runs (its own clicks still work; ESC or Ctrl+Shift+D stops it)
 
@@ -2844,6 +2973,11 @@ BtnTestRead:
         r := FindLine(scan, ProfileName)
         report .= "  [profile] " ProfileName ": " (r.found ? "FOUND at " (r.x + r.w // 2) "," (r.y + r.h // 2) : "-") "`n"
     }
+    if (IsConnectorWarning(scan)) {
+        r := FindWarningOk(scan)
+        report .= "  ProTee's ""connector could not be found"" warning: SHOWING, its OK at " (r.x + r.w // 2) "," (r.y + r.h // 2) (r.how = "position" ? " (worked out from the warning's text; the button itself was not read)" : "") "`n"
+    } else
+        report .= "  ProTee's ""connector could not be found"" warning: -`n"
     report .= "`nALL TEXT READ:`n" scan.text
     Log("=== Test Screen Read ===`n" report)
 
@@ -2891,6 +3025,8 @@ LoadSettings() {
     IniRead, ConnectWaitSec,    %IniFile%, Timing, ConnectWaitSec,  120
     IniRead, ConnectRestarts,   %IniFile%, Recovery, ConnectRestarts, 1
     IniRead, RestartSettleSec,  %IniFile%, Timing, RestartSettleSec, 10
+    IniRead, RestartPowerCycle, %IniFile%, Recovery, RestartPowerCycle, 1
+    IniRead, WarnRestartSec,    %IniFile%, Timing, WarnRestartSec, 20
     if ConnectWaitSec is not integer
         ConnectWaitSec := 120
     if (ConnectWaitSec < 20)
@@ -2901,6 +3037,11 @@ LoadSettings() {
         RestartSettleSec := 10
     if (RestartSettleSec < 0 || RestartSettleSec > 120)
         RestartSettleSec := 10
+    RestartPowerCycle := (RestartPowerCycle = 0) ? 0 : 1
+    if WarnRestartSec is not integer
+        WarnRestartSec := 20
+    if (WarnRestartSec < 5 || WarnRestartSec > 120)
+        WarnRestartSec := 20
     for i, v in ["ShellyIP", "ShellyGen", "ProfileName", "ProTeeTitle", "AlertURL"]
         if (%v% = "ERROR")
             %v% := ""
@@ -2928,6 +3069,8 @@ WriteAllSettings() {
     IniWrite, %ConnectWaitSec%,    %IniFile%, Timing, ConnectWaitSec
     IniWrite, %ConnectRestarts%,   %IniFile%, Recovery, ConnectRestarts
     IniWrite, %RestartSettleSec%,  %IniFile%, Timing, RestartSettleSec
+    IniWrite, %RestartPowerCycle%, %IniFile%, Recovery, RestartPowerCycle
+    IniWrite, %WarnRestartSec%,    %IniFile%, Timing, WarnRestartSec
     IniWrite, 1,                   %IniFile%, State, Configured
 }
 
