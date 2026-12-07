@@ -88,7 +88,7 @@ Everything is in the Setup window:
 
 There are test buttons next to the settings: Test Power-Cycle fires the Shelly once so you can confirm the wiring, Test Screen Read runs a single OCR pass and shows what the tool currently sees (including what the ProTee United VX window says, and which programs a restart would close and reopen), and Start Sequence Now runs the full sequence immediately without rebooting.
 
-Settings and the activity log are saved in `Documents\BA Custom Products\ProTee Auto-Start\`.
+Settings and the activity log are saved in `Documents\BA Custom Products\ProTee Auto-Start\`. When a start fails, the log gets a full report (what was on every screen, which windows were open, how far it got) and a picture of each screen is saved in the `failures` folder there, so a problem can be diagnosed from two files. Nothing is sent anywhere.
 
 ## Running the script instead of the .exe
 

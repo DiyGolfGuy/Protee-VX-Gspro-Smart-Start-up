@@ -147,6 +147,8 @@ global connLastText := "", connLogs := 0
 global connRelaunchTick := 0     ; when a restart started ProTee Labs again (0 = no restart pending)
 global cfgSeenTick := 0          ; when the GSPro Configuration dialog was first seen this run
 global settingsCloses := 0       ; times this run the loop tried to close a Settings panel left open
+global gVersion := "2.3.2"
+global gReports := 0             ; failure reports written by this copy (capped, see FailureReport)
 global dbgRangeLogged := false
 global dbgMenuLogged := false
 global dbgFallbackLogged := false
@@ -167,6 +169,7 @@ if (A_Args[1] = "/watchdog") {        ; started by StartWatchdog() - guard the m
 EnforceSingleInstance()
 
 FileCreateDir, %SettingsDir%
+RotateLog()
 LoadSettings()
 InstallAssets()
 
@@ -499,6 +502,7 @@ RunSequence() {
     connRestarts := 0, connRelaunchTick := 0
     Hotkey, ^+d, KillCombo, On UseErrorLevel   ; Ctrl+Shift+D = instant kill, lock or no lock
     Log("=== Startup sequence started ===")
+    Log(RunHeader())
     SetBannerStatus("Getting the bay ready")
     if (!StartWatchdog())                      ; the watchdog owns ESC; if it could not start,
         Hotkey, Esc, KillNow, On               ; this copy handles ESC itself
@@ -1336,6 +1340,7 @@ RunWatchdog(mainPid, mainHwnd, freezeSec) {
         if (hungMs >= freezeSec * 1000) {
             Log("Watchdog: AutoStart stopped responding for " freezeSec " seconds - closed it so the bay is not left stuck.")
             Process, Close, %gWdPid%
+            WatchdogReport("AutoStart stopped responding for " freezeSec " s and was closed by its watchdog")
             ExitApp
         }
         Sleep, 1000
@@ -1344,7 +1349,8 @@ RunWatchdog(mainPid, mainHwnd, freezeSec) {
 
 WdEsc:
     Log("ESC pressed - AutoStart stopped.")
-    Process, Close, %gWdPid%
+    Process, Close, %gWdPid%           ; the stop comes first; the report after it
+    WatchdogReport("Stopped with ESC")
     ExitApp
 return
 
@@ -1353,6 +1359,16 @@ WdCombo:
     Process, Close, %gWdPid%
     ExitApp
 return
+
+; The watchdog's own report, written after the main copy is closed. Its keys are
+; given back first, so ESC and Ctrl+Shift+D belong to the golf software again
+; even while the pictures are being saved.
+WatchdogReport(reason) {
+    Hotkey, Escape, Off, UseErrorLevel
+    Hotkey, ^+d, Off, UseErrorLevel
+    LoadSettings()                         ; the watchdog starts without them; the report lists them
+    FailureReport(reason, false)
+}
 
 ; Replaces "#SingleInstance Force": a new launch closes any older main copy of
 ; this program. The watchdog renames its window, so it is never matched here.
@@ -1472,6 +1488,7 @@ DoConnectionFix() {
             return true
         }
         Log("Not connected and no Shelly to power-cycle - stopping quietly.")
+        FailureReport("Not connected after TRY CONNECTION, no Shelly plug set - stopped without an alert")
         ExitApp        ; silent: no alert
     }
 
@@ -1493,6 +1510,7 @@ DoConnectionFix() {
             return true
         }
         Log("Not connected, and the Shelly plug can't be reached to power-cycle it - stopping.")
+        FailureReport("Not connected after TRY CONNECTION, Shelly plug unreachable - stopped")
         ExitApp
     }
     Sleep, % OffSec * 1000
@@ -1577,10 +1595,12 @@ CloseSettingsPage(scan) {
         xp := LocateSettingsX(scan)
         if (!xp.ok) {
             Log("Could not find the Settings X (" xp.why "); leaving the panel open for now.")
+            FailureReport("ProTee's Settings panel is open but its X was not found")
             return false
         }
         if (!PointIsProTee(xp.x, xp.y)) {
             Log("The Settings X spot " xp.x "," xp.y " is not on the ProTee window - not clicking.")
+            FailureReport("The Settings X spot is covered by another window")
             return false
         }
         ClickAt(xp.x, xp.y)
@@ -1593,6 +1613,7 @@ CloseSettingsPage(scan) {
         }
     }
     Log("Settings panel still open after 3 clicks on its X.")
+    FailureReport("ProTee's Settings panel is still open after 3 clicks on its X")
     return false
 }
 
@@ -2423,6 +2444,200 @@ HttpGet(url) {
 
 
 ; ===========================================================================
+;  FAILURE REPORT - whenever a run stops without finishing (every alert, the
+;  quiet stops, a Settings panel that would not close, ESC, a freeze), one block
+;  goes into events.log with everything needed to see what happened: version,
+;  Windows, every screen, the settings, how far the run got, the windows that
+;  were open, the golf software found, and every line of text read off each
+;  screen with its position. A picture of each screen is saved beside the log
+;  (failures\ folder, newest 40 kept). Nothing leaves the PC.
+;  Works for any number of screens and any resolution: each screen is read and
+;  pictured on its own, from the rectangle Windows reports for it.
+;  withText = false: no screen reading (used where the reader itself may be
+;  the problem, and by the watchdog copy, which must stay light).
+; ===========================================================================
+FailureReport(reason, withText := true) {
+    global
+    local r, cnt, prim, m, mLeft, mTop, mRight, mBottom, i, n, id, t, pid, path, exe, x, y, w, h, mm, shown
+    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el
+    if (++gReports > 6)                    ; a loop of failures must not flood the log or the disk
+        return
+    FormatTime, stamp, , yyyyMMdd-HHmmss
+    dir := SettingsDir "\failures"
+    r := "===== FAILURE REPORT: " reason " =====`n"
+    r .= "AutoStart " gVersion " (" (A_IsCompiled ? "program" : "script") ", AutoHotkey " A_AhkVersion (A_IsUnicode ? " Unicode " : " ANSI ") (A_PtrSize * 8) "-bit)"
+       . " on Windows " A_OSVersion (A_Is64bitOS ? " 64-bit" : " 32-bit") ", user " (A_IsAdmin ? "IS administrator" : "not administrator") "`n"
+    if (gWdPid = "") {
+        el := startTick ? (A_TickCount - startTick) // 1000 : 0
+        r .= "Run so far (" el " s" (pausedMs ? ", " pausedMs // 1000 " s of it on an update" : "") "): Play " YN(playClicked)
+           . ", PRACTICE " YN(practiceClicked) ", range " YN(rangeClicked) ", main menu reached (stop-at-menu) " YN(menuReady)
+           . ", ProTee United VX Connected " YN(connOk) ", restarts used " connRestarts ", power-cycle tries " tries
+           . ", Settings-panel closes " settingsCloses ", profile tab " YN(johnClicked) "`n"
+    } else
+        r .= "Written by the watchdog copy (the main copy was closed first; the run's own lines are above).`n"
+    r .= "Settings: " SettingsLine() "`n"
+    ; --- screens ---
+    SysGet, cnt, MonitorCount
+    SysGet, prim, MonitorPrimary
+    r .= "Screens (" cnt "), Windows scale setting " Round(A_ScreenDPI / 96 * 100) "%:"
+    Loop, %cnt% {
+        SysGet, m, Monitor, %A_Index%
+        r .= "  [" A_Index "] " (mRight - mLeft) "x" (mBottom - mTop) " at " mLeft "," mTop (A_Index = prim ? " (main)" : "")
+    }
+    r .= "`n"
+    ; --- windows on screen, top first ---
+    r .= "Windows open (top first):`n"
+    shown := 0
+    WinGet, n, List
+    Loop, %n% {
+        id := n%A_Index%
+        WinGetTitle, t, ahk_id %id%
+        if (t = "")
+            continue
+        WinGet, pid, PID, ahk_id %id%
+        path := ProcessPathOf(pid)
+        SplitPath, path, exe
+        WinGetPos, x, y, w, h, ahk_id %id%
+        WinGet, mm, MinMax, ahk_id %id%
+        r .= "  """ SubStr(t, 1, 70) """ [" exe "] " w "x" h " at " x "," y (mm = -1 ? " (minimized)" : "") "`n"
+        if (++shown >= 25)
+            break
+    }
+    ; --- the golf software ---
+    apps := SimApps()
+    r .= "Golf software found:"
+    if (!apps.list.Length())
+        r .= " none"
+    for i, p in apps.list {
+        roles := ""
+        for role in p.roles
+            roles .= (roles = "" ? "" : "+") role
+        r .= "`n  " roles ": " (p.path != "" ? p.path : p.exe)
+    }
+    r .= "`n"
+    wr := (ProTeeTitle != "") ? FindProTeeWindow() : {found: false}
+    r .= "ProTee window (title contains """ ProTeeTitle """): " (wr.found ? """" wr.title """ " wr.w "x" wr.h " at " wr.x "," wr.y : "NOT found") "`n"
+    ; --- pictures, one per screen ---
+    pics := ""
+    FileCreateDir, %dir%
+    Loop, %cnt% {
+        SysGet, m, Monitor, %A_Index%
+        f := dir "\fail-" stamp "-screen" A_Index ".jpg"
+        ok := SaveScreenPicture(mLeft, mTop, mRight - mLeft, mBottom - mTop, f)
+        pics .= (pics = "" ? "" : ", ") (ok ? "fail-" stamp "-screen" A_Index ".jpg" : "screen " A_Index " could not be saved")
+    }
+    r .= "Pictures (folder " dir "): " pics "`n"
+    PruneFailurePictures(dir, 40)
+    ; --- what the reader sees, screen by screen ---
+    if (withText) {
+        cs := ConnectorStatus()
+        r .= "ProTee United VX window: " ConnectorDesc(cs) (cs.window ? " (read from " (cs.via != "" ? cs.via : "nothing readable") ")" : "") "`n"
+        pt := ScanProTee()
+        r .= "ProTee read: connection popup " YN(IsTroubleshootPopup(pt)) ", status FINDING BALL / READY FOR SHOT " YN(StatusGood(pt))
+           . ", Settings panel " YN(IsSettingsPanel(pt)) "`n"
+        Loop, %cnt% {
+            SysGet, m, Monitor, %A_Index%
+            o := OcrRegion(mLeft, mTop, mRight - mLeft, mBottom - mTop)
+            lines := 0
+            for i, ln in o.lines
+                lines++
+            r .= "Text read on screen " A_Index " (" lines " lines; left,top widthxheight | text):`n"
+            for i, ln in o.lines {
+                if (i > 160) {
+                    r .= "  ... " (lines - 160) " more lines`n"
+                    break
+                }
+                r .= "  " ln.x "," ln.y " " ln.w "x" ln.h " | " SubStr(ln.text, 1, 160) "`n"
+            }
+        }
+    }
+    r .= "===== END OF REPORT ====="
+    Log(r)
+}
+
+YN(v) {
+    return v ? "yes" : "no"
+}
+
+; Every setting in one line. The alert link and the Shelly address are only
+; reported as set or blank: the log is something people share.
+SettingsLine() {
+    global
+    return "wait for Connected " (WaitConnected ? "on" : "off") " (" ConnectWaitSec " s, restarts " ConnectRestarts ", settle " RestartSettleSec " s)"
+         . ", stop at main menu " (StopAtMenu ? "on" : "off") ", pause mouse/keyboard " (LockInputWhileRunning ? "on" : "off")
+         . ", banner " BannerMon ", ProTee title """ ProTeeTitle """, profile tab " (ProfileName != "" ? """" ProfileName """" : "blank")
+         . ", Shelly " (ShellyIP != "" ? "set (gen " (ShellyGen != "" ? ShellyGen : "?") ", " MaxTries " tries, off " OffSec " s, on " OnSec " s)" : "blank")
+         . ", alert link " (AlertURL != "" ? "set" : "blank")
+         . ", reconnect wait " ReconnectWaitSec " s, overall " OverallTimeoutSec " s, pre-click " ClickDelayMs " ms, scan gap " ScanGapMs " ms"
+         . ", freeze kill " FreezeKillSec " s"
+}
+
+; First line of every run: version, Windows, screens, settings.
+RunHeader() {
+    global gVersion
+    SysGet, cnt, MonitorCount
+    SysGet, prim, MonitorPrimary
+    s := "AutoStart " gVersion " (" (A_IsCompiled ? "program" : "script") ") on Windows " A_OSVersion ", scale " Round(A_ScreenDPI / 96 * 100) "%, " cnt " screen(s):"
+    Loop, %cnt% {
+        SysGet, m, Monitor, %A_Index%
+        s .= " [" A_Index "] " (mRight - mLeft) "x" (mBottom - mTop) " at " mLeft "," mTop (A_Index = prim ? " (main)" : "")
+    }
+    return s "`n  Settings: " SettingsLine()
+}
+
+; One screen rectangle -> a JPEG file (quality 75; a 4K screen is about 1 MB).
+SaveScreenPicture(x, y, w, h, file) {
+    if (w <= 0 || h <= 0)
+        return false
+    hbm := HBitmapFromScreen(x, y, w, h)
+    if (!hbm)
+        return false
+    hMod := DllCall("LoadLibrary", "Str", "gdiplus", "Ptr")
+    VarSetCapacity(si, 24, 0), NumPut(1, si, 0, "UInt")
+    st := 1, tok := 0, bmp := 0
+    if (!DllCall("gdiplus\GdiplusStartup", "Ptr*", tok, "Ptr", &si, "Ptr", 0)) {
+        if (!DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "Ptr", hbm, "Ptr", 0, "Ptr*", bmp) && bmp) {
+            VarSetCapacity(enc, 16, 0), VarSetCapacity(qg, 16, 0), VarSetCapacity(q, 4, 0)
+            DllCall("ole32\CLSIDFromString", "WStr", "{557CF401-1A04-11D3-9A73-0000F81EF32E}", "Ptr", &enc)   ; JPEG encoder
+            DllCall("ole32\CLSIDFromString", "WStr", "{1D5BE4B5-FA4A-452D-9CDD-5DB35105E7EB}", "Ptr", &qg)    ; "quality"
+            NumPut(75, q, 0, "UInt")
+            VarSetCapacity(ep, 24 + 2 * A_PtrSize, 0)          ; EncoderParameters with one parameter
+            NumPut(1, ep, 0, "UInt")
+            DllCall("RtlMoveMemory", "Ptr", &ep + A_PtrSize, "Ptr", &qg, "Ptr", 16)
+            NumPut(1, ep, A_PtrSize + 16, "UInt")              ; one value
+            NumPut(4, ep, A_PtrSize + 20, "UInt")              ; of type long
+            NumPut(&q, ep, A_PtrSize + 24, "Ptr")
+            FileDelete, %file%
+            st := DllCall("gdiplus\GdipSaveImageToFile", "Ptr", bmp, "WStr", file, "Ptr", &enc, "Ptr", &ep)
+            DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
+        }
+        DllCall("gdiplus\GdiplusShutdown", "Ptr", tok)
+    }
+    DllCall("DeleteObject", "Ptr", hbm)
+    return (st = 0 && FileExist(file) != "")
+}
+
+; Keep the newest `keep` failure pictures, delete older ones.
+PruneFailurePictures(dir, keep) {
+    list := ""
+    Loop, Files, %dir%\fail-*.jpg
+        list .= A_LoopFileName "`n"
+    Sort, list, R                          ; names start with the date and time: newest first
+    Loop, Parse, list, `n
+        if (A_LoopField != "" && A_Index > keep)
+            FileDelete, %dir%\%A_LoopField%
+}
+
+; events.log is kept: past 4 MB it becomes events-previous.log and a new one starts.
+RotateLog() {
+    global LogFile, SettingsDir
+    FileGetSize, sz, %LogFile%
+    if (sz != "" && sz > 4 * 1024 * 1024)
+        FileMove, %LogFile%, %SettingsDir%\events-previous.log, 1
+}
+
+
+; ===========================================================================
 ;  ALERT + LOG
 ; ===========================================================================
 Alert(msg) {
@@ -2434,6 +2649,7 @@ Alert(msg) {
         u .= (InStr(u, "?") ? "&" : "?") "source=ProTeeAutoStart&msg=" UriEncode(msg)
         HttpGet(u)
     }
+    FailureReport(msg)                 ; after the alert has gone out: what was on the screens
 }
 
 Log(msg) {
@@ -2794,6 +3010,8 @@ ocr_words(file) {
         DllCall(NumGet(NumGet(OcrEngineStatics + 0) + 10 * A_PtrSize), "ptr", OcrEngineStatics, "ptr*", OcrEngine)      ; TryCreateFromUserProfileLanguages
         if (OcrEngine = 0) {
             LockInput(false)
+            Log("Windows OCR could not start (TryCreateFromUserProfileLanguages gave no engine).")
+            FailureReport("Windows OCR could not start", false)
             MsgBox, 48, ProTee Auto-Start, Windows OCR could not start. An English language pack may be missing.
             ExitApp
         }
