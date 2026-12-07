@@ -4,9 +4,9 @@
 ;@Ahk2Exe-SetCompanyName BA Custom Products
 ;@Ahk2Exe-SetCopyright (c) 2026 BA Custom Products
 ;@Ahk2Exe-SetOrigFilename ProTeeAutoStart.exe
-;@Ahk2Exe-SetVersion 2.3.1.0
+;@Ahk2Exe-SetVersion 2.3.2.0
 ; ============================================================================
-;  ProTee Auto-Start Sequencer  v2.3.1   (OCR / reads the screen)
+;  ProTee Auto-Start Sequencer  v2.3.2   (OCR / reads the screen)
 ;  BA Custom Products
 ; ----------------------------------------------------------------------------
 ;  Runs at sim-PC startup. Reads on-screen TEXT with the Windows built-in OCR
@@ -710,8 +710,13 @@ RunSequence() {
             SetBannerStatus("Reconnecting the launch monitor - one moment")
             DoConnectionFix()
             SetBannerStatus("Getting the bay ready")
-            if (connWaitStart)                 ; a fix in progress doesn't count against the connector
+            ; The time a reconnect takes (power-cycle, TRY CONNECTION, waiting for
+            ; FINDING BALL) counts against neither the Connected wait nor the
+            ; 3 minutes GSPro gets to come back after a restart - like an update.
+            if (connWaitStart)
                 connWaitStart := A_TickCount
+            if (connRelaunchTick)
+                connRelaunchTick := A_TickCount
             Sleep, 500
             continue
         }
@@ -1448,6 +1453,7 @@ WaitOutUpdate() {
 
 DoConnectionFix() {
     global tries, MaxTries, OffSec, OnSec, ShellyIP
+    static shellyAlerted := false
 
     ; --- Already connected again (ProTee reconnected by itself, popup still up):
     ;     no power-cycle, just close the popup and the Settings panel ---
@@ -1473,8 +1479,20 @@ DoConnectionFix() {
     tries++
     Log("--- Connection fix attempt " tries " of " MaxTries " ---")
     if (!ShellySet("off")) {
-        Log("Shelly OFF failed - cannot reach plug.")
-        Alert("Shelly plug unreachable - check IP / power")
+        ; The plug can't be reached: say so, but still try the connection the
+        ; way a bay without a plug does, so a reachable VX can still come up.
+        Log("Shelly OFF failed - cannot reach plug. Clicking TRY CONNECTION without a power-cycle.")
+        if (!shellyAlerted) {
+            shellyAlerted := true
+            Alert("Shelly plug unreachable - check IP / power")
+        }
+        ClickTryConnection()
+        if (WaitForConnect()) {
+            FinishConnect()
+            tries := 0
+            return true
+        }
+        Log("Not connected, and the Shelly plug can't be reached to power-cycle it - stopping.")
         ExitApp
     }
     Sleep, % OffSec * 1000
@@ -2397,7 +2415,8 @@ HttpGet(url) {
         if (!obj.ok)
             obj.err := "HTTP " whr.Status
     } catch e {
-        obj.err := e.message
+        ; one line for the log: Windows' error number, no empty COM detail rows
+        obj.err := Trim(RegExReplace(e.message, "s)[\r\n].*"), " -`t") " (no answer from that address)"
     }
     return obj
 }
