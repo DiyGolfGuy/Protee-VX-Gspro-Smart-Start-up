@@ -613,10 +613,34 @@ slimmer strip with the status line, no logo, QR code or advert.
 Custom Products > ProTee Auto-Start > double-click **events.log**. Every line starts with the date and time. New
 runs are added at the bottom; the file is never emptied by AutoStart (delete it any time; a new one is started).
 
-**How to read a run:** find the last `=== Startup sequence started ===` and read down. A good run ends with
-`=== Sequence complete ===`. When asking someone to share it, ask for everything from that line to the end. Remind
-them the log holds window titles and text read off their screens (player names, for example); check it before
-posting it anywhere public.
+**How to read a run:** find the last `=== Startup sequence started ===` and read down. The next line is the run's
+header: the AutoStart version, the Windows version, every screen with its size and position, and all the settings.
+A good run ends with `=== Sequence complete ===`.
+
+**When a run fails, the log holds a failure report.** Every time a run stops without finishing (any alert, a
+quiet stop, a Settings panel that would not close, ESC, a freeze), AutoStart writes one block that starts with
+`===== FAILURE REPORT: <reason> =====` and ends with `===== END OF REPORT =====`. It lists:
+
+- the version, Windows, and whether AutoStart runs as administrator,
+- how far the run got (Play, PRACTICE, range, Connected, restarts used, power-cycle tries),
+- the settings (the alert link and the Shelly address only as "set" or "blank"),
+- every screen with its size and position,
+- the windows that were open, top first, with their program and position,
+- the golf software it found and where it is installed,
+- what it read: the ProTee United VX status, whether ProTee showed the connection popup, the ready status or the
+  Settings panel, and **every line of text on every screen with its position** (left,top widthxheight | text),
+- the names of the pictures it saved.
+
+**Pictures:** with each report it saves a picture of every screen as
+`Documents\BA Custom Products\ProTee Auto-Start\failures\fail-<date>-<time>-screen<N>.jpg` (the newest 40 are kept).
+Works for any number of screens and any resolution; each screen gets its own picture. Nothing is sent anywhere.
+
+**What to send when asking for help:** `events.log` and the `fail-...jpg` pictures with the same date and time
+as the report. That is everything needed to see what happened. Remind the person that the log and the pictures
+show whatever was on their screens (window titles, player names, anything open); check them before posting
+anywhere public.
+
+The log is kept small: when `events.log` passes 4 MB, it is renamed `events-previous.log` and a new one starts.
 
 **What the lines mean:**
 
@@ -823,7 +847,8 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Finding and clicking | `FindLine`, `FindLineExact`, `NormWord`, `WordBox`, `FindPlay`, `FindPlayControl`, `FindPracticeTile`, `FindPracticeRangeTile`, `FindCloseButton`, `FindTab`, `ClickLineObj`, `ClickAt` | Locating each button's words; `ClickAt` moves, waits `ClickDelayMs`, clicks. |
 | Diagnostics | `DumpControls`, `ConnectorLabelList`, `RowReadDesc`, `LogFallback` | Text for the log and Test Screen Read. |
 | Shelly | `ShellySet`, `ShellyUrl`, `DetectShellyGen`, `HttpGet` | Plug on/off over the local network. |
-| Alert and log | `Alert`, `Log`, `UriEncode` | Notification, webhook call, log line. |
+| Alert and log | `Alert`, `Log`, `UriEncode`, `RotateLog` | Notification, webhook call, log line, the 4 MB log turnover. |
+| Failure report | `FailureReport`, `WatchdogReport`, `RunHeader`, `SettingsLine`, `SaveScreenPicture`, `PruneFailurePictures`, `YN` | The report block in the log and the screen pictures (section 11). `Alert` calls it; so do the quiet stops, the Settings-X failures and the watchdog. |
 | Setup window | `ShowGUI`, `BtnSave`, `BtnTestShelly`, `BtnTestRead`, `BtnStartNow`, `MainGuiClose` | The Setup window and its buttons. |
 | Settings file | `LoadSettings`, `WriteAllSettings` | Reads and writes `settings.ini` (section 5). |
 | Windows text reader | `HBitmapFromScreen`, `HBitmapFromScreenScaled`, `HBitmapToRandomAccessStream`, `ocr_words`, `HStringText`, `CreateClass`, `WaitForAsync`, cleanup helpers | Screen capture and Windows.Media.Ocr, returning each line and word with its screen position. |
