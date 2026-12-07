@@ -16,7 +16,7 @@ exactly where to click, and wait for me to say what I see before the next step.
 
 If your AI cannot open links, download this file from the GitHub page and attach it to the chat instead.
 
-This guide matches **ProTee AutoStart 2.3.1**. If the code says something different from this guide, the code is
+This guide matches **ProTee AutoStart 2.3.2**. If the code says something different from this guide, the code is
 right.
 
 ---
@@ -133,7 +133,8 @@ until it is finished or gives up.
      folders, never BA Remapper, and if more than 8 programs would match it leaves them all alone,
    - waits 10 seconds (`RestartSettleSec`) so everything has fully let go, then starts ProTee Labs again (ProTee
      Labs opens GSPro, like at boot),
-   - starts the whole run over from step 5, with fresh timers.
+   - starts the whole run over from step 5, with fresh timers. The Shelly's count of power cycles is not started
+     over: 3 per run in all.
    If neither the ProTee United VX window nor the GSPro main menu is back within 3 minutes of the restart, it stops
    with the alert "GSPro did not come back after AutoStart restarted ProTee Labs". If it still does not say
    Connected after the restart, it stops with the alert "ProTee United VX never said Connected, even after a
@@ -176,10 +177,11 @@ until it is finished or gives up.
 - the whole run takes longer than **Overall timeout** (600 s, not counting time spent on a ProTee update; the
   restart starts this clock again),
 - the launch monitor never says Connected, even after the restart,
-- GSPro does not come back within 3 minutes of a restart,
+- GSPro does not come back within 3 minutes of a restart (time spent on a ProTee update or on a reconnect is not
+  counted),
 - ProTee Labs cannot be found or cannot be closed for the restart,
-- the Shelly plug cannot be reached, or the launch monitor still does not reconnect after 3 power cycles
-  (`MaxTries`),
+- the launch monitor still does not reconnect after 3 power cycles (`MaxTries`), or the Shelly plug cannot be
+  reached and one TRY CONNECTION without a power cycle did not reconnect either,
 - a ProTee update does not finish within 12 minutes.
 
 **It stops quietly (no alert) when:** no Shelly plug is set and one click of TRY CONNECTION did not reconnect.
@@ -219,7 +221,7 @@ Ask what matters for the request:
    File Explorer, extract the zip, then open PowerShell in that folder (in the folder, type `powershell` in the
    address bar and press Enter) and run:
    ```
-   Get-FileHash .\ProTeeAutoStart-Setup-2.3.1.exe
+   Get-FileHash .\ProTeeAutoStart-Setup-2.3.2.exe
    ```
    The long number must match the one in the release notes (capital or small letters do not matter).
 
@@ -476,7 +478,8 @@ switched from the local network) between the wall and the VX's power lets AutoSt
   up to `ReconnectWaitSec` (45 s) for **FINDING BALL** or **READY FOR SHOT**. Connected: click the popup's
   **CLOSE**, close ProTee's Settings panel with its X, carry on. Not connected: try again, up to `MaxTries` (3),
   then stop with the alert "VX failed to reconnect after 3 tries - needs manual help". If the plug cannot be reached
-  at all: alert "Shelly plug unreachable - check IP / power" and stop.
+  at all: it sends the alert "Shelly plug unreachable - check IP / power" (once), then still clicks **TRY
+  CONNECTION** once without a power cycle. If that connects, it carries on; if not, it stops.
 - **Without a Shelly IP:** one click of **TRY CONNECTION**, wait up to 45 s. If it connects, carry on; if not,
   AutoStart stops quietly (no alert).
 
@@ -534,7 +537,7 @@ address has no `?` yet). If the test message arrives, AutoStart's alerts will to
 | GSPro did not come back after AutoStart restarted ProTee Labs - bay needs a look | After the restart, no GSPro within 3 minutes. |
 | ProTee United VX did not connect and AutoStart can't find ProTee Labs to restart it - bay needs a look | It needed to restart but never learned where ProTee Labs is. |
 | ProTee United VX did not connect and AutoStart could not close ProTee Labs to restart it - bay needs a look | ProTee Labs would not close (usually because it runs as administrator). |
-| Shelly plug unreachable - check IP / power | The plug did not answer. |
+| Shelly plug unreachable - check IP / power | The plug did not answer. AutoStart still tried TRY CONNECTION once without a power cycle; the log says whether that worked. |
 | VX failed to reconnect after 3 tries - needs manual help | Power cycles did not bring the connection back. |
 | Update may be waiting on a Windows permission box - click Yes on the sim PC | A ProTee update has run 90 s with no GSPro window; probably a Windows permission box. The run keeps waiting. |
 | ProTee update did not complete - needs a look | The update took more than 12 minutes. |
@@ -645,7 +648,8 @@ posting it anywhere public.
 | `Could not find the Settings X (...)` | No X shape in the top-right corner of the ProTee window; the reason follows. |
 | `The Settings X spot x,y is not on the ProTee window - not clicking.` | Another window covers that corner; nothing was clicked. |
 | `ProTee's Settings panel is open while the launch monitor is ready - closing it (1 of 2).` | Step 12 of section 2: a Settings panel left open is being closed before finishing. |
-| `Shelly off -> FAILED (...)` | The plug did not answer; the reason follows. |
+| `Shelly off -> FAILED (...)` | The plug did not answer; the reason follows (a Windows error number, or `HTTP 401` when the plug wants a password). Followed by `Shelly OFF failed - cannot reach plug. Clicking TRY CONNECTION without a power-cycle.` |
+| `Not connected, and the Shelly plug can't be reached to power-cycle it - stopping.` | The plug could not be reached and TRY CONNECTION alone did not reconnect. |
 | `No Shelly configured - clicking TRY CONNECTION (no power-cycle).` / `Not connected and no Shelly to power-cycle - stopping quietly.` | The fix without a plug. |
 | `The connection popup is up but the status already reads FINDING BALL / READY FOR SHOT - closing it, no power-cycle.` | ProTee had reconnected by itself; only the popup and the Settings panel are closed. |
 | `Clicked profile tab: John` | Player tab clicked. |
