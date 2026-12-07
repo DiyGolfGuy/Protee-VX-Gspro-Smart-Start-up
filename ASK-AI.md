@@ -55,8 +55,9 @@ launch monitor with **ProTee Labs** and **GSPro**. When the bay PC starts, it:
 - reads the screen with the text reader (OCR) built into Windows 10 and 11,
 - clicks through GSPro's start screens to the practice range (or stops at the GSPro main menu, if chosen),
 - waits for the **ProTee United VX** window to say **Connected** before it clicks anything in GSPro,
-- closes and reopens the golf software if the launch monitor does not connect within 2 minutes, and if that
-  does not help does it once more with a power cycle of the launch monitor (when a **Shelly** plug is set),
+- recovers by itself when a start goes wrong: it closes and reopens the golf software if the launch monitor does
+  not connect within 2 minutes or GSPro does not open within 3, and as a last resort does it once more with a power
+  cycle of the launch monitor (when a **Shelly** plug is set),
 - can fix a failed launch monitor connection by turning its power off and on with a **Shelly** smart plug,
 - shows a small banner along the bottom of the GSPro screen saying what it is doing,
 - then closes itself, leaving GSPro in front, ready for the first player.
@@ -65,7 +66,9 @@ Facts worth knowing:
 
 - **It does not start ProTee Labs or GSPro at the beginning.** It expects ProTee Labs to be starting already (for
   example from the Windows Startup folder) and ProTee Labs to open GSPro, as it does on a normal ProTee VX bay. The
-  only time AutoStart starts ProTee Labs itself is during a restart (step 8).
+  only time AutoStart starts ProTee Labs itself is during a restart (step 8). That includes the case where nothing
+  started ProTee Labs at all: after 3 minutes without GSPro, the restart starts ProTee Labs from where it was
+  installed the last time AutoStart saw it.
 - **It is built for ProTee VX + ProTee Labs + GSPro.** Its last step waits for ProTee's status to read
   **FINDING BALL** or **READY FOR SHOT**. With other launch monitors it would never see those words and would stop
   at its overall timeout.
@@ -104,6 +107,11 @@ until it is finished or gives up.
    is showing. After about 90 seconds with no GSPro window it sends the alert "Update may be waiting on a Windows
    permission box - click Yes on the sim PC" (Windows permission boxes cannot be clicked by any program). After 12
    minutes it gives up with an alert.
+5b. **GSPro update.** While GSPro's own launcher shows that it is downloading an update (the words "Downloading
+   update - DO NOT CLOSE", "Downloading: 45%", "starting download" or "Grabbing version"), AutoStart only waits.
+   The overall timer and every other wait are paused and nothing is restarted, so a download is never cut short
+   (banner: "GSPro is installing an update - one moment"). This pause is capped at 20 minutes per start. The
+   launcher's ordinary "Looking for updates" check, which shows at every start, does not count as an update.
 6. **GSPro Configuration window (older GSPro).** If a window titled "GSPro Configuration" is open, it gives it 3
    seconds, makes sure the launch monitor is ready (step 7), then clicks **Play!**. It finds Play by asking Windows
    for the button first, then by reading the words, and as a last resort (after 25 seconds) by its position in the
@@ -123,17 +131,32 @@ until it is finished or gives up.
      menu is showing.
    - On older GSPro, if the ProTee United VX window is not open yet when Play is due, Play is clicked anyway
      (that window usually opens after Play), and the wait happens before PRACTICE instead.
-8. **Restart if it never connects.** If it has not said Connected after 2 minutes, AutoStart restarts the golf
-   software. The steps go from light to deep:
-   - **First: a plain restart** (`ConnectRestarts`, 1). Only the programs are closed and reopened; the launch
-     monitor's power is not touched. This fixes most cases.
-   - **Then, if it still does not say Connected: one more restart with a power cycle** (`RestartPowerCycle`, on).
-     While everything is closed, the Shelly plug switches the launch monitor off (`OffSec`, 10 s) and on again, and
-     ProTee Labs is started after the launch monitor has had its start-up time. This step only exists when a
-     **Shelly plug IP** is set and the Setup box "If that doesn't fix it, close and reopen them once more with a
-     power-cycle of the launch monitor" is ticked. If the plug cannot be reached, it sends the alert "Shelly plug
-     unreachable - check IP / power" (once) and still does the restart without the power cycle.
-   - **Then:** it stops with an alert.
+8. **Restart when a start goes wrong.** AutoStart can close the golf software and start it again. The steps go
+   from light to deep, and one start uses each step once at most:
+   - **A plain restart** (`ConnectRestarts`, 1). Only the programs are closed and reopened; the launch monitor's
+     power is not touched. This fixes most cases.
+   - **The full reset** (`RestartPowerCycle`, on). Everything is closed, the Shelly plug switches the launch
+     monitor off (`OffSec`, 10 s) and on again, and ProTee Labs is started after the launch monitor has had its
+     start-up time. This step only exists when a **Shelly plug IP** is set and the Setup box "If that doesn't fix
+     it, close and reopen them once more with a power-cycle of the launch monitor" is ticked. If the plug cannot
+     be reached, it sends the alert "Shelly plug unreachable - check IP / power" (once) and still does the restart
+     without the power cycle.
+   - **Then** it stops with an alert.
+
+   What sets a restart off:
+
+   | What went wrong | What AutoStart does |
+   |---|---|
+   | The ProTee United VX window does not say Connected within 2 minutes (step 7) | The next step: the plain restart first, the full reset second |
+   | ProTee shows its "connector could not be found" warning (below) | The same, 20 seconds after the warning shows instead of after 2 minutes |
+   | No GSPro window of any kind 3 minutes (`GSProWaitSec`, 180 s) after the start, or after a restart | The next step |
+   | The connection fix did not reconnect the launch monitor after 3 power cycles (step 11) | Straight to the full reset; after it the launch monitor gets one more attempt |
+   | The overall timeout ran out before GSPro reached the practice range (or the main menu in stop-at-menu mode) | Straight to the full reset |
+
+   The restarts belong to the Setup box **Wait for the ProTee United VX window to say Connected**: with that box
+   unticked there are no restarts of any kind. And once GSPro is on the range, running out of time no longer
+   closes anything, because the bay may already be in use; from then on only a launch monitor that will not
+   reconnect (the connection popup, step 11) can still set off the full reset.
 
    **ProTee's own warning brings the restart forward.** ProTee Labs can show a box titled **Warning**: "GSPro's
    ProTee VX connector could not be found. If the ProTee VX option is not available in the GSPro connector window,
@@ -151,15 +174,18 @@ until it is finished or gives up.
    - ends any other program still running from those programs' own folders (helpers with no window, crash
      handlers). Never anything inside Windows, never a shared folder such as Program Files or the user's own
      folders, never BA Remapper, and if more than 8 programs would match it leaves them all alone,
-   - (second restart only) power-cycles the launch monitor with the Shelly plug, as described above,
+   - (the full reset only) power-cycles the launch monitor with the Shelly plug, as described above,
    - waits 10 seconds (`RestartSettleSec`) so everything has fully let go, then starts ProTee Labs again (ProTee
      Labs opens GSPro, like at boot),
    - starts the whole run over from step 5, with fresh timers. The connection fix's count of power cycles
-     (step 11) is not started over: 3 per run in all. The power cycle inside the second restart is not one of
-     those 3.
-   If neither the ProTee United VX window nor the GSPro main menu is back within 3 minutes of the restart, it stops
-   with the alert "GSPro did not come back after AutoStart restarted ProTee Labs". If it still does not say
-   Connected after the last restart, it stops with the alert "ProTee United VX never said Connected, even after a
+     (step 11) is not started over: 3 per run in all. The power cycle inside the full reset is not one of
+     those 3. (When the connection fix itself set off the full reset, one attempt is left after it.) If ProTee's
+     connection popup shows within 90 seconds of the full reset's power cycle, AutoStart first clicks **TRY
+     CONNECTION** without another power cycle: the launch monitor may simply still be starting.
+   If neither the ProTee United VX window nor the GSPro main menu is back within 3 minutes (`GSProWaitSec`) of a
+   restart, it takes the next step; when none is left it stops with the alert "GSPro did not come back after
+   AutoStart restarted ProTee Labs". If it still does not say Connected after the last restart, it stops with the
+   alert "ProTee United VX never said Connected, even after a
    restart and a restart with a power-cycle - bay needs a look" (or "..., even after a restart - bay needs a
    look" when there is no Shelly plug or that step is unticked).
 9. **PRACTICE.** On the GSPro main menu (it recognises the menu by the words "practice" plus "local match",
@@ -172,7 +198,9 @@ until it is finished or gives up.
     ProTee's status already reads FINDING BALL or READY FOR SHOT (it reconnected by itself), it skips straight to
     closing the popup and the Settings panel, with no power cycle. Otherwise: power off and on with the Shelly plug
     if one is set, click **TRY CONNECTION**, wait for the status to read **FINDING
-    BALL** or **READY FOR SHOT**, click the popup's **CLOSE** (again if the popup is still there), then close
+    BALL** or **READY FOR SHOT** (if it has not in 45 seconds, it clicks **TRY CONNECTION** once more without
+    another power cycle and waits up to 30 seconds more, in case the launch monitor needed longer to start), click
+    the popup's **CLOSE** (again if the popup is still there), then close
     ProTee's Settings panel with its small **X** at the top right. Banner: "Reconnecting the launch monitor - one
     moment". How it closes the Settings panel:
     - it searches the ProTee window's top-right corner (the right 5%, from just under the tab bar to 15% down) for
@@ -190,28 +218,30 @@ until it is finished or gives up.
     clicks OK while it is still waiting for Connected.
 13. **Finish.** When the range is open (or the main menu is reached in stop-at-menu mode) **and** ProTee's status
     reads **FINDING BALL** or **READY FOR SHOT**:
-    - If a **Profile / player tab** is set (for example "John"), it clicks that tab in ProTee once. It does not
-      finish until it has found that tab; if the name never matches, it waits until the overall timeout.
+    - If a **Profile / player tab** is set (for example "John"), it clicks that tab in ProTee once. If the tab
+      is not found within 45 seconds, it finishes without it and says so in the log (check the name in Setup).
     - Range: it brings GSPro to the front, clicks the middle of GSPro's screen, moves the mouse to the bottom-right
       corner of that screen, and presses **A** (resets the aim in GSPro).
     - Stop at main menu: it clicks an empty spot of scenery on GSPro (to the right of the ProTee United VX window,
       never on text), so GSPro comes to the front and the ProTee United VX window drops behind it, then parks the
       mouse. No A press.
-    - It logs "=== Sequence complete ===" and closes. The banner and the mouse/keyboard pause go with it.
+    - It logs "=== Sequence complete ===", gives the mouse and keyboard back, removes the banner, and closes.
 
 **It gives up (with an alert) when:**
 
-- the whole run takes longer than **Overall timeout** (600 s, not counting time spent on a ProTee update; the
-  restart starts this clock again),
-- the launch monitor never says Connected, even after the restart(s),
-- GSPro does not come back within 3 minutes of a restart (time spent on a ProTee update or on a reconnect is not
-  counted),
-- ProTee Labs cannot be found or cannot be closed for the restart,
-- the launch monitor still does not reconnect after 3 power cycles (`MaxTries`), or the Shelly plug cannot be
-  reached and one TRY CONNECTION without a power cycle did not reconnect either,
+- the launch monitor never says Connected, even after the restarts,
+- GSPro does not open, or does not come back after a restart, within 3 minutes and no restart is left (time spent
+  on a ProTee update or on a reconnect is not counted),
+- the launch monitor still does not reconnect after 3 power cycles (`MaxTries`), the full reset and one more
+  attempt; or the Shelly plug cannot be reached and TRY CONNECTION without a power cycle did not reconnect, before
+  or after a restart,
+- the whole run takes longer than **Overall timeout** (600 s, not counting time spent on a ProTee update or on
+  a GSPro update download; a restart starts this clock again). If GSPro has not reached the range by then, the full reset is tried first,
+- ProTee Labs cannot be found or cannot be closed for a restart,
 - a ProTee update does not finish within 12 minutes.
 
-**It stops quietly (no alert) when:** no Shelly plug is set and one click of TRY CONNECTION did not reconnect.
+**It stops quietly (no alert) when:** no Shelly plug is set and TRY CONNECTION did not reconnect, before or after
+the restart.
 
 ---
 
@@ -358,11 +388,13 @@ For any launcher:
   `%LOCALAPPDATA%\Programs\BA Custom Products\ProTee AutoStart\ProTeeAutoStart.exe`.
 - Switch off AutoStart's own start with Windows (section 4.6), so it does not run twice.
 - The launcher (or Windows) must also start **ProTee Labs**, because AutoStart does not start it at the beginning.
-- AutoStart can close and reopen GSPro and ProTee Labs during its restart. If the launcher ends the game when
-  GSPro closes, that restart will end it. Either the launcher must allow it, or untick **Wait for the ProTee United
-  VX window to say Connected** (which also turns off the restart).
-- AutoStart closes itself when it is done or gives up: normally within 10 minutes. A restart starts those 10
-  minutes again, and a ProTee update adds its own time (up to 12 minutes). A launcher that waits for GSPro's window
+- AutoStart can close and reopen GSPro and ProTee Labs during a restart (up to twice per start). If the launcher
+  ends the game when GSPro closes, a restart will end it. Either the launcher must allow it, or untick **Wait for
+  the ProTee United VX window to say Connected** (which also turns off every restart).
+- AutoStart closes itself when it is done or gives up. A good start takes about a minute. Each part of a run has
+  the overall timeout (10 minutes) as its limit and a restart starts that clock again, so the very worst case,
+  with both restarts used, is about 25 minutes; a ProTee update (up to 12 minutes) or a GSPro update download adds
+  its own time. A launcher that waits for GSPro's window
   needs about 11 minutes (Bay Launcher's ready-made setup uses 660 seconds); one that waits for AutoStart to close
   should allow 30 minutes.
 
@@ -423,12 +455,12 @@ OneDrive, it is in OneDrive's Documents folder). Most can be changed in the Setu
 | Wait after power ON | `[Timing] OnSec` | 5 | Seconds to wait after power returns, before clicking TRY CONNECTION. |
 | Wait for reconnect | `[Timing] ReconnectWaitSec` | 45 | After TRY CONNECTION: seconds to wait for FINDING BALL / READY FOR SHOT before counting the try as failed. |
 | Wait for Connected | `[Timing] ConnectWaitSec` | 120 | Seconds to wait for the ProTee United VX window to say Connected before the restart. Use 20 or more; a smaller or blank value is replaced (by 20 or 120). |
-| Overall timeout | `[Timing] OverallTimeoutSec` | 600 | Seconds before the whole run gives up with an alert (time on a ProTee update is not counted). |
+| Overall timeout | `[Timing] OverallTimeoutSec` | 600 | Seconds a run may take (time on a ProTee update or a GSPro update download is not counted; a restart starts the clock again). When it runs out: the full reset if GSPro has not reached the range and a restart is left, otherwise the alert. |
 | Pre-click pause (ms) | `[Timing] ClickDelayMs` | 1000 | Milliseconds between moving the mouse to a spot and clicking it. Raise it (for example 1500) on slow PCs if clicks are missed. |
 | Alert webhook URL | `[Alerts] WebhookURL` | blank | Web address called when the run fails ([section 7](#7-alerts-on-your-phone-optional)). |
 | Banner display monitor | `[Display] BannerMon` | `Auto` | `Auto` = the screen GSPro is on. A number (`1`, `2`...) = that screen. `Off` = no advert, only a slim status strip (on GSPro's screen). |
-| Wait for the ProTee United VX window to say Connected... | `[Options] WaitConnected` | 1 (ticked) | Hold GSPro clicks until Connected; restart once if not in time. Untick only if there is no ProTee United VX window. Unticked = no wait and no restart. |
-| If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor (needs the Shelly plug) | `[Recovery] RestartPowerCycle` | 1 (ticked) | After the plain restart did not bring Connected: one more restart, with the Shelly plug switching the launch monitor off and on while everything is closed. Does nothing without a Shelly plug IP, or when `ConnectRestarts` is 0. Unticked = stop with an alert after the plain restart. |
+| Wait for the ProTee United VX window to say Connected... | `[Options] WaitConnected` | 1 (ticked) | Hold GSPro clicks until Connected; restart if not in time. This box is also the switch for every restart in step 8 of section 2. Untick only if there is no ProTee United VX window. Unticked = no wait and no restarts of any kind. |
+| If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor (needs the Shelly plug) | `[Recovery] RestartPowerCycle` | 1 (ticked) | The full reset, the last step before giving up: everything is closed and the Shelly plug switches the launch monitor off and on before ProTee Labs is started again (section 2, step 8). Does nothing without a Shelly plug IP, or when `ConnectRestarts` is 0. Unticked = only the plain restart. |
 | Stop at the GSPro main menu | `[Options] StopAtMenu` | 0 (unticked) | Ticked = finish on the GSPro main menu instead of the practice range. |
 | Pause the mouse and keyboard while it runs | `[Options] LockInput` | 0 (unticked) | Ticked = physical mouse and keyboard do nothing while it works ([section 9](#9-stopping-it-and-the-safety-features)). |
 
@@ -441,14 +473,16 @@ at the end AutoStart clicks the middle of the banner's screen to bring GSPro to 
 | In settings.ini | Default | What it does |
 |---|---|---|
 | `[Options] FreezeKillSec` | 30 | If AutoStart stops responding to Windows this many seconds, the watchdog closes it. Values under 10 use 30. |
-| `[Recovery] MaxTries` | 3 | Power cycles tried (Shelly) before giving up with an alert. |
-| `[Recovery] ConnectRestarts` | 1 | Plain restarts (no power cycle) allowed when the ProTee United VX window does not say Connected in time. `0` = no restart at all, alert straight away. |
+| `[Recovery] MaxTries` | 3 | Power cycles the connection fix tries (Shelly) before the full reset, or the alert when no restart is left. |
+| `[Recovery] ConnectRestarts` | 1 | Plain restarts (no power cycle) allowed per start. `0` = no restart at all, alert straight away. |
+| `[Timing] GSProWaitSec` | 180 | Seconds without any GSPro window, after the start or after a restart, before the next restart. 60 to 600; anything else uses 180. GSPro normally shows within half a minute. |
+| `[Recovery] FailurePictures` | 1 | `1` = when a start fails, save a picture of the golf software's screens (section 11). `0` = never save pictures; the report in the log is still written. |
 | `[Timing] WarnRestartSec` | 20 | Seconds between ProTee's "connector could not be found" warning showing and the restart, if it still does not say Connected. 5 to 120; anything else uses 20. |
 | `[Timing] RestartSettleSec` | 10 | In the restart: seconds to wait after everything is closed, before ProTee Labs is started again. 0 to 120; anything else uses 10. |
 | `[Timing] ScanGapMs` | 900 | Milliseconds between screen reads in the main loop. |
 | `[Shelly] Gen` | blank | Shelly generation, found by itself: `1` (Gen1) or `2` (Plus/Pro/Gen2 and newer). |
 | `[State] Configured` | (set on Save) | `1` once settings have been saved. Delete the line (or set `0`) to make Setup open on the next start. |
-| `[Detected] ProTeeLabsPath` | (found by itself) | Where ProTee Labs is installed, remembered so the restart can start it even if it was already closed. Written when the connector wait starts and by Test Screen Read. |
+| `[Detected] ProTeeLabsPath` | (found by itself) | Where ProTee Labs is installed, remembered so the restart can start it even if it was already closed. Written when the connector wait starts, at the end of every good run, and by Test Screen Read. |
 
 To edit the file: close AutoStart first (and the Setup window, because **Save** writes every value back). Open
 the folder in File Explorer, double-click `settings.ini` (opens in Notepad), change the number after the `=`, save.
@@ -474,10 +508,12 @@ ClickDelayMs=1000
 ConnectWaitSec=120
 RestartSettleSec=10
 WarnRestartSec=20
+GSProWaitSec=180
 [Recovery]
 MaxTries=3
 ConnectRestarts=1
 RestartPowerCycle=1
+FailurePictures=1
 [Display]
 BannerMon=Auto
 [Options]
@@ -503,9 +539,9 @@ Shelly IP if that bay has its own plug. The ProTee Labs location is found again 
 Troubleshooting") because the VX needs its power turned off and on. A Shelly smart plug (a Wi-Fi plug that can be
 switched from the local network) between the wall and the VX's power lets AutoStart do that by itself.
 
-**The plug is used in two places:** in the connection fix below (ProTee's popup), and in the second restart of
-the Connected wait ([section 2](#2-what-happens-when-it-runs-in-order), step 8), where the launch monitor is
-switched off and on while the golf software is closed. A first restart never uses the plug.
+**The plug is used in two places:** in the connection fix below (ProTee's popup), and in the full reset
+([section 2](#2-what-happens-when-it-runs-in-order), step 8), where the launch monitor is switched off and on
+while the golf software is closed. A plain restart never uses the plug.
 
 **What AutoStart does when the popup appears:**
 
@@ -513,14 +549,17 @@ switched off and on while the golf software is closed. A first restart never use
   the popup and the Settings panel.
 
 - **With a Shelly IP set:** plug off for `OffSec` (10 s), on, wait `OnSec` (5 s), click **TRY CONNECTION**, wait
-  up to `ReconnectWaitSec` (45 s) for **FINDING BALL** or **READY FOR SHOT**. Connected: click the popup's
+  up to `ReconnectWaitSec` (45 s) for **FINDING BALL** or **READY FOR SHOT**; if it has not connected, click
+  **TRY CONNECTION** once more without another power cycle and wait up to 30 s more. Connected: click the popup's
   **CLOSE**, close ProTee's Settings panel with its X, carry on. If the plug takes the "off" but not the "on",
-  the "on" is tried 4 times before an alert goes out. Not connected: try again, up to `MaxTries` (3),
-  then stop with the alert "VX failed to reconnect after 3 tries - needs manual help". If the plug cannot be reached
-  at all: it sends the alert "Shelly plug unreachable - check IP / power" (once), then still clicks **TRY
-  CONNECTION** once without a power cycle. If that connects, it carries on; if not, it stops.
+  the "on" is tried 4 times before an alert goes out. Not connected: try again, up to `MaxTries` (3).
+  After 3 failed attempts comes the full reset (everything closed, power cycle, ProTee Labs started again) and
+  one more attempt; only then it stops with the alert "VX failed to reconnect after 3 tries, even after a full
+  restart - needs manual help". If the plug cannot be reached at all: it sends the alert "Shelly plug unreachable -
+  check IP / power" (once), then still clicks **TRY CONNECTION** without a power cycle. If that connects, it
+  carries on; if not, it restarts the golf software once (when a restart is left) and tries again, then stops.
 - **Without a Shelly IP:** one click of **TRY CONNECTION**, wait up to 45 s. If it connects, carry on; if not,
-  AutoStart stops quietly (no alert).
+  it restarts the golf software once (when a restart is left) and tries again, then stops quietly (no alert).
 
 **Setting it up, step by step:**
 
@@ -571,15 +610,15 @@ address has no `?` yet). If the test message arrives, AutoStart's alerts will to
 
 | Message | Meaning |
 |---|---|
-| ProTee startup sequence timed out - needs a look | The run passed the Overall timeout (600 s). |
+| ProTee startup sequence timed out - needs a look | The run passed the Overall timeout (600 s). If GSPro had not reached the range, the full reset was tried first and the run timed out again. |
 | ProTee United VX never said Connected, even after a restart and a restart with a power-cycle - bay needs a look | The launch monitor did not connect: not at first, not after the plain restart, not after the restart with a Shelly power cycle. |
 | ProTee United VX never said Connected, even after a restart - bay needs a look | The same without the power-cycle restart (no Shelly plug, or that box unticked). (Without "even after a restart" when `ConnectRestarts` is 0.) |
 | Shelly plug switched the launch monitor OFF and does not answer to switch it back ON - check the plug | The plug took the "off" but then stopped answering (4 tries). The launch monitor has no power until the plug is switched on by hand or in the Shelly app. AutoStart carries on with what it was doing. |
-| GSPro did not come back after AutoStart restarted ProTee Labs - bay needs a look | After the restart, no GSPro within 3 minutes. |
-| ProTee United VX did not connect and AutoStart can't find ProTee Labs to restart it - bay needs a look | It needed to restart but never learned where ProTee Labs is. |
-| ProTee United VX did not connect and AutoStart could not close ProTee Labs to restart it - bay needs a look | ProTee Labs would not close (usually because it runs as administrator). |
-| Shelly plug unreachable - check IP / power | The plug did not answer (sent once per run). In the connection fix AutoStart still tried TRY CONNECTION once without a power cycle; in the second restart it still restarted without the power cycle. The log says how it went. |
-| VX failed to reconnect after 3 tries - needs manual help | Power cycles did not bring the connection back. |
+| GSPro did not come back after AutoStart restarted ProTee Labs - bay needs a look | After the last restart, no GSPro within 3 minutes. |
+| AutoStart can't find ProTee Labs to restart it - bay needs a look | It needed to restart but ProTee Labs is not running and AutoStart never learned where it is installed (it learns that on the first good start, and from Test Screen Read). |
+| AutoStart could not close ProTee Labs to restart it - bay needs a look | ProTee Labs would not close (usually because it runs as administrator). |
+| Shelly plug unreachable - check IP / power | The plug did not answer (sent once per run). In the connection fix AutoStart still tried TRY CONNECTION once without a power cycle; in the full reset it still restarted without the power cycle. The log says how it went. |
+| VX failed to reconnect after 3 tries, even after a full restart - needs manual help | Power cycles, then the full reset and one more attempt, did not bring the connection back. (Without "even after a full restart" when the restarts are switched off.) |
 | Update may be waiting on a Windows permission box - click Yes on the sim PC | A ProTee update has run 90 s with no GSPro window; probably a Windows permission box. The run keeps waiting. |
 | ProTee update did not complete - needs a look | The update took more than 12 minutes. |
 
@@ -620,12 +659,12 @@ slimmer strip with the status line, no logo, QR code or advert.
 - **Watchdog:** a second, tiny copy of AutoStart runs alongside it during the run. It owns Esc, and if AutoStart
   stops responding to Windows for 30 seconds (`FreezeKillSec`), it closes AutoStart so the bay is never left stuck.
   It closes itself when AutoStart is gone. (In Task Manager there are briefly two ProTeeAutoStart entries; that is
-  this.)
+  this.) If a finished run does not close by itself, the watchdog closes it after 5 seconds.
 - **Only one copy:** starting AutoStart again closes an older running copy.
 - **Mouse and keyboard pause** (option): mouse movement, the mouse buttons, the wheel and every key except Esc do
   nothing (Ctrl+Shift+D still works); AutoStart's own moves, clicks and its A press still go through. It needs no administrator rights.
-  It is lifted during a ProTee update (so someone can click a Windows permission box) and ends the moment
-  AutoStart closes, however it closes.
+  It is lifted during a ProTee update (so someone can click a Windows permission box), and it is given back before
+  AutoStart closes at the end of every run, so a slow close can never keep the bay paused.
 - **What it closes:** nothing, except in its restart: GSPro, the ProTee United VX window's program and ProTee Labs,
   plus helpers still running from those programs' own folders. Never anything inside Windows, a browser, File
   Explorer, Notepad, VS Code, BA Remapper or any AutoHotkey program. Other bay tools (control box software,
@@ -666,22 +705,44 @@ quiet stop, a Settings panel that would not close, ESC, a freeze), AutoStart wri
 - how far the run got (Play, PRACTICE, range, Connected, restarts used, power-cycle tries),
 - the settings (the alert link and the Shelly address only as "set" or "blank"),
 - every screen with its size and position,
-- the windows that were open, top first, with their program and position,
+- the windows that were open, top first, with their program name, size and position (a window's title is only
+  written for the golf software),
 - the golf software it found and where it is installed,
 - what it read: the ProTee United VX status, whether ProTee showed the connection popup, the ready status, the
-  Settings panel or the connector warning, and **every line of text on every screen with its position** (left,top widthxheight | text),
+  Settings panel or the connector warning, and **every line of text on the screens it looked at, with its
+  position** (left,top widthxheight | text),
 - the names of the pictures it saved.
 
-**Pictures:** with each report it saves a picture of every screen as
-`Documents\BA Custom Products\ProTee Auto-Start\failures\fail-<date>-<time>-screen<N>.jpg` (the newest 40 are kept).
-Works for any number of screens and any resolution; each screen gets its own picture. Nothing is sent anywhere.
+**Which screens:** only the main screen and the screens that hold a window of the golf software (GSPro, ProTee
+United VX, ProTee Labs). A TV showing something else, or a second desktop, is left out of the text and of the
+pictures. The report says which screens it used.
+
+**Pictures:** when a run **stops**, it saves one picture of each of those screens as
+`Documents\BA Custom Products\ProTee Auto-Start\failures\fail-<date>-<time>-screen<N>.jpg`. An alert that does not
+stop the run (the Shelly plug not answering, for example) gets the report text but no picture.
+
+**How much it keeps, and for how long:**
+
+| What | Limit |
+|---|---|
+| Pictures | Made smaller before saving (the longer side is at most 1920 pixels, so a 4K screen is halved), typically 150 to 400 KB each. At most 2 sets per start. |
+| Picture folder | The newest 12 pictures are kept, and none older than 30 days. Cleaned at every start and after every report. A few MB at most. |
+| `events.log` | When it passes 2 MB it is renamed `events-previous.log` (replacing the older one) and a new one starts: about 4 MB in all. A normal start adds about 1 KB; a failure report 5 to 30 KB. |
+| Reports | At most 6 per start, at most 120 lines of text per screen. |
+
+**Switching the pictures off:** close AutoStart, open `settings.ini` (section 5) and set `FailurePictures=0`
+under `[Recovery]`. The report in the log is still written.
+
+**Deleting it:** delete `events.log`, `events-previous.log` and the `failures` folder any time; AutoStart makes
+new ones when it needs them.
+
+**Nothing is sent anywhere.** The log and the pictures stay on the sim PC, in the user's own Documents folder.
+They leave it only when the owner sends them to someone.
 
 **What to send when asking for help:** `events.log` and the `fail-...jpg` pictures with the same date and time
 as the report. That is everything needed to see what happened. Remind the person that the log and the pictures
-show whatever was on their screens (window titles, player names, anything open); check them before posting
+show whatever was on those screens (player names, anything open on the main screen); check them before posting
 anywhere public.
-
-The log is kept small: when `events.log` passes 4 MB, it is renamed `events-previous.log` and a new one starts.
 
 **What the lines mean:**
 
@@ -701,8 +762,16 @@ The log is kept small: when `events.log` passes 4 MB, it is renamed `events-prev
 | `ProTee United VX read Connected once ... but not on the second look` | A single misread or flicker; still waiting. |
 | `ProTee Labs shows its warning that GSPro's ProTee VX connector could not be found. ...` | AutoStart read ProTee's warning box during the Connected wait. A restart follows in 20 s unless it says Connected first. |
 | `ProTee's connector warning has been up N s and ProTee United VX still does not say Connected ... Restart 1 of 2` | The restart brought forward by that warning. |
-| `Restart 2 of 2, this time with a power-cycle of the launch monitor` | The second restart. Followed by `Restart: power-cycling the launch monitor with the Shelly plug while everything is closed.`, `Shelly off -> OK`, `Shelly on -> OK`. If the plug does not answer: `Restart: the Shelly plug can't be reached - going on with the restart without the power-cycle.` |
+| `Restart 2 of 2, this time with a power-cycle of the launch monitor` | The full reset. Followed by `Restart: power-cycling the launch monitor with the Shelly plug while everything is closed.`, `Shelly off -> OK`, `Shelly on -> OK`. If the plug does not answer: `Restart: the Shelly plug can't be reached - going on with the restart without the power-cycle.` |
 | `Clicked OK on ProTee's connector warning (ProTee United VX is Connected).` | Step 12b of section 2. With "the button's text was not read, so by its place under the warning": the text reader missed the two letters on the button, so the spot was worked out from the warning's text. |
+| `GSPro has not opened 180 s after the start. Restart 1 of 2` | No GSPro window of any kind showed up; the restart ladder starts (section 2, step 8). After a restart: `GSPro did not come back within 180 s of the restart.` |
+| `The launch monitor did not reconnect after 3 power-cycles. Restart 2 of 2, this time with a power-cycle ...` | The connection fix was used up; the full reset follows, then one more attempt. |
+| `The start did not finish in 600 s. Restart 2 of 2 ...` | The overall timeout ran out before GSPro reached the range; the full reset follows. |
+| `Clicked TRY CONNECTION (again, without another power-cycle)` | The second click of an attempt, 45 s after the first. |
+| `The launch monitor was power-cycled N s ago in the restart - clicking TRY CONNECTION without another power-cycle first.` | The popup showed right after a full reset; the launch monitor is given the chance to finish starting before any new power cycle. |
+| `GSPro is downloading an update - waiting for it. Nothing is restarted while it runs.` / `GSPro's update download is no longer showing after N s - carrying on.` | GSPro's launcher was downloading an update; all clocks were paused for that time (section 2, step 5b). |
+| `The profile tab "John" was not found on the ProTee window in 45 s - finishing without it.` | Everything else was ready; the run finished without the tab click. Check the name in Setup. |
+| `Watchdog: AutoStart had finished but did not close by itself - closed it.` | The run was complete (mouse, keyboard and banner already given back); only the program's own close was slow. Harmless. |
 | `ProTee United VX did not say Connected within 120 s ... Restart 1 of 2` | The restart starts ("of 1" without a Shelly plug). Followed by `Restart: closing ...`, maybe `Restart: also ended N leftover program(s) from those folders: ...`, then `Restart: everything is closed - waiting 10 s before starting ProTee Labs again.` and `Restart: started ProTee Labs again (...)`. |
 | `Restart: N other programs run from those folders (...) - left alone.` | More than 8 programs matched, so none were ended (the folder is shared with other software). |
 | `Restart: could not close ... - it may be running as administrator.` | See section 12, "Administrator". |
@@ -718,14 +787,14 @@ The log is kept small: when `events.log` passes 4 MB, it is renamed `events-prev
 | `The Settings X spot x,y is not on the ProTee window - not clicking.` | Another window covers that corner; nothing was clicked. |
 | `ProTee's Settings panel is open while the launch monitor is ready - closing it (1 of 2).` | Step 12 of section 2: a Settings panel left open is being closed before finishing. |
 | `Shelly off -> FAILED (...)` | The plug did not answer; the reason follows (a Windows error number, or `HTTP 401` when the plug wants a password). Followed by `Shelly OFF failed - cannot reach plug. Clicking TRY CONNECTION without a power-cycle.` |
-| `Not connected, and the Shelly plug can't be reached to power-cycle it - stopping.` | The plug could not be reached and TRY CONNECTION alone did not reconnect. |
+| `Not connected, and the Shelly plug can't be reached to power-cycle it - stopping.` | The plug could not be reached and TRY CONNECTION alone did not reconnect, before or after the restart. |
 | `No Shelly configured - clicking TRY CONNECTION (no power-cycle).` / `Not connected and no Shelly to power-cycle - stopping quietly.` | The fix without a plug. |
 | `The connection popup is up but the status already reads FINDING BALL / READY FOR SHOT - closing it, no power-cycle.` | ProTee had reconnected by itself; only the popup and the Settings panel are closed. |
 | `Clicked profile tab: John` | Player tab clicked. |
 | `Final: focused GSPro, parked cursor ..., pressed A to reset aim.` | Range finish. (`Final: stopped at the GSPro main menu ...` in stop-at-menu mode.) |
 | `=== Sequence complete ===` | Done; AutoStart closed. |
 | `ALERT: ...` | A failure; see the table in section 7. |
-| `Overall timeout reached.` | The 600 s ran out. |
+| `Overall timeout reached.` | The 600 s ran out. Followed by the full reset (if GSPro had not reached the range and a restart is left) or the alert. |
 | `ESC pressed - ...` / `Ctrl+Shift+D pressed - ...` | Stopped by a person. |
 | `Watchdog: AutoStart stopped responding for 30 seconds - closed it ...` | AutoStart froze; the watchdog closed it. |
 | `Launch cancelled by user at countdown.` | Cancelled at the countdown. |
@@ -745,9 +814,12 @@ Startup apps. Check the PC actually signs in to that Windows user by itself. On 
 AutoStart, not Windows (section 4.8). If the Setup window opens instead of the countdown, settings were never
 saved: fill it in and click **Save**.
 
-**The banner sits on "Getting the bay ready" and GSPro never opens; after 10 minutes it times out.**
-AutoStart does not start ProTee Labs or GSPro at the beginning. Make ProTee Labs start with Windows (section 4.6) or
-from the launcher's card (section 4.8), and check ProTee Labs opens GSPro by itself.
+**The banner sits on "Getting the bay ready" and GSPro never opens.**
+After 3 minutes without any GSPro window AutoStart restarts the golf software by itself (section 2, step 8), and
+if that does not bring GSPro either, once more with a power cycle; then it alerts. If this happens at every start:
+AutoStart does not start ProTee Labs or GSPro at the beginning. Make ProTee Labs start with Windows (section 4.6)
+or from the launcher's card (section 4.8), and check ProTee Labs opens GSPro by itself. If it happens now and
+then, send the log: the failure report shows what was on the screen.
 
 **It waits on "Waiting for the launch monitor to connect".**
 Look at the ProTee United VX window: does it really say Connected? If yes but AutoStart keeps waiting, run **Test
@@ -757,8 +829,9 @@ If the launch monitor really is slow to connect, raise **Wait for Connected** (f
 
 **It restarted the golf software.**
 That is the Connected wait working: the window did not say Connected within the time, or ProTee showed its
-"connector could not be found" warning. The log shows what it said. The first restart only closes and reopens
-the programs; a second one (with a Shelly plug) also power-cycles the launch monitor. If it happens often, the
+"connector could not be found" warning, or GSPro did not open, or the launch monitor would not reconnect. The log
+line just before `Restart: closing ...` says which. The first restart only closes and reopens the programs; the
+full reset (with a Shelly plug) also power-cycles the launch monitor. If it happens often, the
 connection itself needs looking at: internet on the sim PC and the GSPro license (that is what ProTee's warning
 points to), the launch monitor's power, cable or network, and ProTee Labs.
 
@@ -809,7 +882,8 @@ Check the IP (it may have changed; give it a fixed address in the router), that 
 Power-Cycle**.
 
 **It stops quietly after the connection popup.**
-No Shelly IP is set, and one TRY CONNECTION did not reconnect. That is by design. A Shelly plug (section 6) lets it
+No Shelly IP is set, and TRY CONNECTION did not reconnect, also not after one restart of the golf software. That
+is by design. A Shelly plug (section 6) lets it
 power cycle the VX and retry.
 
 **A ProTee update stalls / "Update may be waiting on a Windows permission box".**
@@ -850,10 +924,14 @@ The watchdog (section 9). Both close by themselves.
   alert webhook.
 - **Does it change GSPro or ProTee settings?** No. It only clicks through start screens and the connection popup.
 - **Does it touch the launch monitor?** Only its power, through the Shelly plug: when ProTee shows its connection
-  popup, and in the second restart of the Connected wait (the first restart does not touch it).
+  popup, and in the full reset (a plain restart does not touch it).
+- **What does it save on my PC, and does it send anything?** A text log, and when a start fails a few small
+  pictures of the golf software's screens, both in `Documents\BA Custom Products\ProTee Auto-Start`. The log is
+  kept to about 4 MB, the pictures to the newest 12 and 30 days, and the pictures can be switched off (section
+  11). Nothing is sent anywhere.
 - **Will it close my other programs?** No (section 9, "What it closes").
-- **Can it start ProTee Labs for me at boot?** No; it only reopens it during its restart. Use the Startup folder or a
-  launcher.
+- **Can it start ProTee Labs for me at boot?** Not as its normal job; use the Startup folder or a launcher. It
+  only starts ProTee Labs in a restart (also when GSPro has not shown up for 3 minutes).
 - **Does it work with other launch monitors (not ProTee VX)?** Not as it is (section 1). For other launch monitors,
   BA Bay Launcher (free) has its own start-up checks: https://github.com/DiyGolfGuy/BayLauncher
 - **Does it work with GSPro's new (November 2026) menu?** Yes, and with the older menu, and with GSPro versions that
@@ -870,14 +948,14 @@ The watchdog (section 9). Both close by themselves.
 
 ## 14. Code map
 
-Everything is in one file, `ProTeeAutoStart.ahk` (AutoHotkey v1.1, about 2,600 lines). Raw link:
+Everything is in one file, `ProTeeAutoStart.ahk` (AutoHotkey v1.1, about 3,500 lines). Raw link:
 https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk. If the whole
 file is too long to read at once, search it for the name of the function below. Sections are marked in the file
 with `; ====` banner comments.
 
 **How AutoHotkey v1 reads here:** `Name(params) { ... }` is a function. `Name:` up to `return` is a label (used for
 buttons and hotkeys, run with `Gosub`). `global` makes a variable shared. `:=` assigns, `.=` appends, `InStr(a, b)`
-means "a contains b". `ExitApp` ends the program (and with it the banner, the hotkeys and the input pause).
+means "a contains b". `ExitApp` ends the program (and with it the banner, the hotkeys and the input pause); a run ends through `Quit()`, which gives the mouse and keyboard back first.
 
 | Part | Functions and labels | What it does |
 |---|---|---|
@@ -887,13 +965,14 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Kill keys | `KillCombo`, `KillNow` | Ctrl+Shift+D, and Esc when the watchdog could not start. |
 | Countdown | `ShowLaunchCountdown`, `CDTick`, `CDRun`, `CDSetup`, `CDCancel` | The 5-second window. |
 | Banner | `InstallAssets`, `MaybeShowBanner`, `MonitorByIndex`, `ShowBannerOn`, `SetBannerStatus`, `BannerLayout`, `TextWidth`, `BannerDots` | Picks the screen, draws the banner, the status line and dots. |
-| Main loop | `RunSequence`, `ResetSequenceState` | The whole run (section 2), one pass per screen read. |
+| Main loop | `RunSequence`, `ResetSequenceState`, `NextRestart`, `Quit` | The whole run (section 2), one pass per screen read. `NextRestart` is the restart ladder every failure shares (the next step, or straight to the full reset). `Quit` ends every run: mouse and keyboard back, banner gone, then close. |
 | Connected wait | `ConnectorReady`, `ConnectorDesc`, `ConnectorStatus`, `ConnectorLabel`, `ConnectorScreenRead`, `ConnectorRowRead`, `LooksConnected`, `EditDistance`, `WindowResponds` | Reads the ProTee United VX window three ways, checks twice, starts the restarts (`ConnRestartsAllowed` = plain restarts plus the one with a power cycle), and brings a restart forward when `IsConnectorWarning` sees ProTee's warning. |
 | Restart | `RestartSimApps`, `CloseSimApps`, `CloseLeftovers`, `AddSimDir`, `InSimDir`, `AllPids`, `SimAppsAlive`, `SimApps`, `SimRole`, `NeverClose`, `ProcessPathOf`, `RememberProTeePath`, `SavedPath`, `LaunchProgram` | Finds GSPro / ProTee United VX / ProTee Labs by window title, closes them and their leftovers, power-cycles the launch monitor when asked to (`RestartSimApps(true)`, the second restart), waits `RestartSettleSec`, starts ProTee Labs. `SimRole` holds the title rules, `NeverClose` the never-close list, `AddSimDir` the folder safety rules. |
-| Watchdog | `StartWatchdog`, `RunWatchdog`, `WdEsc`, `WdCombo`, `EnforceSingleInstance` | The second copy that owns Esc and closes a frozen AutoStart. |
+| Watchdog | `StartWatchdog`, `RunWatchdog`, `WdEsc`, `WdCombo`, `EnforceSingleInstance` | The second copy that owns Esc and closes a frozen AutoStart (after 5 s when the run had already finished). |
 | Mouse/keyboard pause | `LockInput`, `LockSwallow` | Swallows physical keys (all but Esc) and buttons; `BlockInput MouseMove`. |
 | ProTee update | `WaitOutUpdate` | Waits out an update, 90 s permission-box alert, 12 min limit. |
-| Connection fix | `DoConnectionFix`, `ClickTryConnection`, `WaitForConnect`, `FinishConnect` | Shelly power cycle, TRY CONNECTION, the popup's CLOSE. |
+| GSPro update | `GSProUpdating` (used in `RunSequence`) | Recognises GSPro's launcher downloading an update; the loop pauses every clock while it shows. |
+| Connection fix | `DoConnectionFix`, `ClickTryConnection`, `WaitForConnect`, `FinishConnect` | Shelly power cycle, TRY CONNECTION (twice per attempt), the popup's CLOSE; the full reset when the attempts are used up. |
 | Connector warning | `IsConnectorWarning`, `FindWarningOk` | Recognises ProTee's "connector could not be found" box and finds its OK button. |
 | Settings X | `CloseSettingsPage`, `LocateSettingsX`, `FindXGlyph`, `XLit`, `CapturePixels`, `PointIsProTee`, `ComputeXPos`, `SeesGlyph`, `PixelColor`, `Lum` | Closes ProTee's Settings panel: `FindXGlyph` searches the top-right corner for an X shape, `PointIsProTee` checks the window under it, `CloseSettingsPage` clicks and reads again (3 tries). `ComputeXPos` + `SeesGlyph` are the old fixed spot, used only if the search finds nothing. |
 | Finish | `FinishUp`, `MenuClickArea`, `MenuIdleClickPoint` | The final click, mouse park and A press; the empty-spot click in stop-at-menu mode. |
@@ -902,8 +981,8 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Finding and clicking | `FindLine`, `FindLineExact`, `NormWord`, `WordBox`, `FindPlay`, `FindPlayControl`, `FindPracticeTile`, `FindPracticeRangeTile`, `FindCloseButton`, `FindTab`, `ClickLineObj`, `ClickAt` | Locating each button's words; `ClickAt` moves, waits `ClickDelayMs`, clicks. |
 | Diagnostics | `DumpControls`, `ConnectorLabelList`, `RowReadDesc`, `LogFallback` | Text for the log and Test Screen Read. |
 | Shelly | `PowerCycleShelly`, `ShellyUnreachableAlert`, `ShellySet`, `ShellyUrl`, `DetectShellyGen`, `HttpGet` | Plug on/off over the local network. |
-| Alert and log | `Alert`, `Log`, `UriEncode`, `RotateLog` | Notification, webhook call, log line, the 4 MB log turnover. |
-| Failure report | `FailureReport`, `WatchdogReport`, `RunHeader`, `SettingsLine`, `SaveScreenPicture`, `PruneFailurePictures`, `YN` | The report block in the log and the screen pictures (section 11). `Alert` calls it; so do the quiet stops, the Settings-X failures and the watchdog. |
+| Alert and log | `Alert`, `Log`, `UriEncode`, `RotateLog` | Notification, webhook call, log line, the 2 MB log turnover. |
+| Failure report | `FailureReport`, `WatchdogReport`, `RunHeader`, `SettingsLine`, `ReportScreens`, `ScreenNumberAt`, `SaveScreenPicture`, `PruneFailurePictures`, `YN` | The report block in the log and the screen pictures (section 11). `Alert` calls it; so do the quiet stops, the Settings-X failures and the watchdog. |
 | Setup window | `ShowGUI`, `BtnSave`, `BtnTestShelly`, `BtnTestRead`, `BtnStartNow`, `MainGuiClose` | The Setup window and its buttons. |
 | Settings file | `LoadSettings`, `WriteAllSettings` | Reads and writes `settings.ini` (section 5). |
 | Windows text reader | `HBitmapFromScreen`, `HBitmapFromScreenScaled`, `HBitmapToRandomAccessStream`, `ocr_words`, `HStringText`, `CreateClass`, `WaitForAsync`, cleanup helpers | Screen capture and Windows.Media.Ocr, returning each line and word with its screen position. |
@@ -913,6 +992,7 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Screen or button | Recognised by | Function |
 |---|---|---|
 | ProTee update | a line containing `download update` | `RunSequence` |
+| GSPro downloading its own update | `do not close`, `downloading update`, `starting download`, `grabbing version`, or `downloading` followed by a number and `%` (not `looking for updates` / `checking for updates`) | `GSProUpdating` |
 | GSPro Configuration window | window title contains `gspro configuration`; text has `play` and one of `quit`, `resolution`, `graphics` | `IsGSProConfig` |
 | Play! button | a Windows button whose text contains `play` (8 letters or fewer, not "display" or "player"); else a line `play!` or `play`; else 70% across / 93% down after 25 s | `FindPlayControl`, `FindPlay` |
 | GSPro main menu | window titled `GSPro` (not Configuration); text has `practice` and one of `local match`, `challenges`, `online match` | `IsGSProMenu` |
