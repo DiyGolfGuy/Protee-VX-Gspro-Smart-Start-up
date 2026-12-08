@@ -2202,6 +2202,10 @@ FindXGlyph(area) {
         if (bw > 1.6 * bh || bh > 1.6 * bw)
             continue
         r := Max(1, Round(bw * 0.12))
+        ; The four side midpoints are looked at more tightly than the diagonals:
+        ; on a small X (12 to 14 px, a 1366x768 screen) a wider look reaches
+        ; the ends of its arms and the X was thrown out.
+        rm := Max(1, Round(bw * 0.08))
         d1 := 0, d2 := 0
         Loop, 9 {
             t := 0.1 + 0.8 * (A_Index - 1) / 8
@@ -2213,7 +2217,7 @@ FindXGlyph(area) {
         mx := (bx0 + bx1) // 2, my := (by0 + by1) // 2
         if (d1 < 7 || d2 < 7 || !XLit(B, W, H, mx, my, r))
             continue
-        if (XLit(B, W, H, bx0, my, r) || XLit(B, W, H, bx1, my, r) || XLit(B, W, H, mx, by0, r) || XLit(B, W, H, mx, by1, r))
+        if (XLit(B, W, H, bx0, my, rm) || XLit(B, W, H, bx1, my, rm) || XLit(B, W, H, mx, by0, rm) || XLit(B, W, H, mx, by1, rm))
             continue
         cx := x0 + mx, cy := y0 + my
         if (!best.found || cx > best.x || (cx = best.x && cy < best.y))
