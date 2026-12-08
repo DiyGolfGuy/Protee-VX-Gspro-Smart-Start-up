@@ -16,7 +16,7 @@ exactly where to click, and wait for me to say what I see before the next step.
 
 If your AI cannot open links, download this file from the GitHub page and attach it to the chat instead.
 
-This guide matches **ProTee AutoStart 2.3.2**. If the code says something different from this guide, the code is
+This guide matches **ProTee AutoStart 2.3.3**. If the code says something different from this guide, the code is
 right.
 
 ---
@@ -97,6 +97,12 @@ until it is finished or gives up.
 3. If **Pause the mouse and keyboard while it runs** is ticked, the physical mouse and keyboard are paused now.
 4. The **banner** appears along the bottom of the screen GSPro is on (it waits up to 8 seconds for GSPro to appear,
    then uses the main screen). Its status line reads "Getting the bay ready".
+4b. **Real pixels on every screen.** At the start, and again before every read and every click, AutoStart asks
+   Windows for real pixel positions on every screen (per-monitor DPI awareness; Windows 10 version 1607 and
+   later). So the screens may use **different Windows scale settings and different resolutions** (a projector at
+   150% and a touch screen at 125%, for example): a window's position, the picture taken of it and the click all
+   mean the same pixels. The run's header in the log lists every screen with its own scale and ends with
+   "positions are real pixels on every screen" ([section 11](#11-the-log)).
 
 **Every pass of the loop, in this order**
 
@@ -188,6 +194,14 @@ until it is finished or gives up.
    alert "ProTee United VX never said Connected, even after a
    restart and a restart with a power-cycle - bay needs a look" (or "..., even after a restart - bay needs a
    look" when there is no Shelly plug or that step is unticked).
+8b. **GSPro open but out of sight.** If GSPro's main window is minimized, or other programs' windows hold more
+   of it than GSPro does itself (a bay menu program's loading screen lying over it, for example), for 5 seconds,
+   AutoStart brings GSPro to the front. It checks nine spots across GSPro's window; ProTee Labs, the ProTee United
+   VX window and AutoStart's own banner do not count, they belong there. It does not do this while the GSPro
+   Configuration window is up, and not while the ProTee United VX window is open and has not said Connected yet
+   (bringing GSPro forward drops that window behind it). At most 3 times per start, 15 seconds apart. A window
+   that is set to stay on top of everything cannot be moved behind GSPro this way; the log then says GSPro is
+   still behind it.
 9. **PRACTICE.** On the GSPro main menu (it recognises the menu by the words "practice" plus "local match",
    "challenges" or "online match") it clicks the **PRACTICE** tile. Works with the older menu and the new
    November 2026 menu. With **Stop at the GSPro main menu** ticked, it stops here instead (see step 13).
@@ -202,7 +216,14 @@ until it is finished or gives up.
     another power cycle and waits up to 30 seconds more, in case the launch monitor needed longer to start), click
     the popup's **CLOSE** (again if the popup is still there), then close
     ProTee's Settings panel with its small **X** at the top right. Banner: "Reconnecting the launch monitor - one
-    moment". How it closes the Settings panel:
+    moment".
+    **"This device is already connected."** ProTee answers a TRY CONNECTION it did not need with a box titled
+    **Warning**: "This device is already connected." and an **OK** button. That is ProTee itself saying the launch
+    monitor is connected. AutoStart clicks that **OK** (by its two letters, or by its place under the message if
+    they were not read, and only when the window under that spot is ProTee's own), counts the launch monitor as
+    connected, and goes on with **CLOSE** and the **X**. If the box is already showing when the popup is found,
+    it does the same with no power cycle.
+    How it closes the Settings panel:
     - it searches the ProTee window's top-right corner (the right 5%, from just under the tab bar to 15% down) for
       a drawn X shape, so it finds the X at any resolution (1080p, 4K...) and in older and newer ProTee Labs
       layouts; letters, the pencil icon, arrows and round icons never count as the X,
@@ -278,7 +299,7 @@ Ask what matters for the request:
    File Explorer, extract the zip, then open PowerShell in that folder (in the folder, type `powershell` in the
    address bar and press Enter) and run:
    ```
-   Get-FileHash .\ProTeeAutoStart-Setup-2.3.2.exe
+   Get-FileHash .\ProTeeAutoStart-Setup-2.3.3.exe
    ```
    The long number must match the one in the release notes (capital or small letters do not matter).
 
@@ -694,7 +715,12 @@ Custom Products > ProTee Auto-Start > double-click **events.log**. Every line st
 runs are added at the bottom; the file is never emptied by AutoStart (delete it any time; a new one is started).
 
 **How to read a run:** find the last `=== Startup sequence started ===` and read down. The next line is the run's
-header: the AutoStart version, the Windows version, every screen with its size and position, and all the settings.
+header: the AutoStart version, the Windows version, every screen with its size, position and Windows scale
+setting, whether positions are real pixels, and all the settings. For example:
+`AutoStart 2.3.3 (program) on Windows 10.0.26100, 2 screen(s): [1] 3840x2160 at 0,0 (main) 150% [2] 1920x1080 at
+3840,0 125%; positions are real pixels on every screen`. A screen's size here is its real resolution. (2.3.2 and
+older showed a made-up size, such as 2304x1296 for a 1920x1080 screen, when the screens used different scale
+settings.)
 A good run ends with `=== Sequence complete ===`.
 
 **When a run fails, the log holds a failure report.** Every time a run stops without finishing (any alert, a
@@ -704,7 +730,7 @@ quiet stop, a Settings panel that would not close, ESC, a freeze), AutoStart wri
 - the version, Windows, and whether AutoStart runs as administrator,
 - how far the run got (Play, PRACTICE, range, Connected, restarts used, power-cycle tries),
 - the settings (the alert link and the Shelly address only as "set" or "blank"),
-- every screen with its size and position,
+- every screen with its size, position and scale setting,
 - the windows that were open, top first, with their program name, size and position (a window's title is only
   written for the golf software),
 - the golf software it found and where it is installed,
@@ -715,7 +741,9 @@ quiet stop, a Settings panel that would not close, ESC, a freeze), AutoStart wri
 
 **Which screens:** only the main screen and the screens that hold a window of the golf software (GSPro, ProTee
 United VX, ProTee Labs). A TV showing something else, or a second desktop, is left out of the text and of the
-pictures. The report says which screens it used.
+pictures. The report says which screens it used. **When no golf software is open at all** (AutoStart was started
+at the desktop and stopped, for example), nothing on screen is kept: no picture and no screen text, only the list
+of open programs by program name.
 
 **Pictures:** when a run **stops**, it saves one picture of each of those screens as
 `Documents\BA Custom Products\ProTee Auto-Start\failures\fail-<date>-<time>-screen<N>.jpg`. An alert that does not
@@ -752,7 +780,11 @@ anywhere public.
 | `Watchdog running - ESC always stops AutoStart...` | Watchdog is up. ("Watchdog could not start" = Esc handled by AutoStart itself; still works unless it freezes.) |
 | `Input lock ON` / `Input lock OFF.` | Mouse and keyboard pause on/off. |
 | `Clicked Download Update` / `Update running` / `Update complete` | ProTee update handling. |
-| `Note (not an error): the word 'update' is on screen...` | Information only; logs what was on screen once. |
+| `Note (not an error): the word 'update' is on screen...` | Information only, once per run: the line or lines that hold that word (6 at most), never the rest of the screen. |
+| `Still waiting for ... GSPro's window: ... ProTee United VX: ... ProTee window: ...` | Nothing was written for 30 seconds: what the start is waiting for and what it can see right now (GSPro open and in front, behind another program, minimized or not open; what the ProTee United VX window says; where the ProTee window is). 10 such lines per start at most. |
+| `GSPro's window was behind another program's window (name.exe) - brought it to the front (1 of 3).` | Section 2, step 8b. Also `was minimized`. With `, but it is still behind ...` at the end: that window stays on top of everything, so GSPro could not be put in front of it. |
+| `ProTee says "This device is already connected" - clicked OK.` then `The launch monitor is connected (ProTee's own word) - closing the popup.` | ProTee's box after a TRY CONNECTION it did not need (section 2, step 11). With "the button's text was not read, so by its place under the message": the spot was worked out from the message. |
+| `Settings panel not detected; nothing to close. (read N lines in the ProTee window, from 2% to 98% of its width)` | After a reconnect the Settings panel was not showing. The numbers say how much of the ProTee window was read; text that starts far from 0% or ends far from 100% means part of the window was not read. |
 | `Clicked Play! (dialog control ...)` | Play clicked by asking Windows (best way). Other forms: `(whole-screen read)`, `(by position in the dialog ...)`. |
 | `GSPro opened straight to its main menu (no configuration window)` | Newer GSPro; nothing to click for Play. |
 | `Play diagnostic: ...` | 20 s in and Play not clicked yet: says what it found and did not find. |
@@ -853,9 +885,26 @@ that GSPro screen shows: TARGETS and "PRACTICE tile the sequence clicks" / "PRAC
 clicks" show what it would click. If GSPro changed its menu words, the code needs a small update (section 15).
 
 **Clicks land in the wrong place, or it misses buttons.**
-Raise **Pre-click pause (ms)** (for example 1500). If the screens use different scale settings (Settings > System >
-Display > Scale), setting them all the same (for example 100%) avoids wrong window positions. GSPro at the screen's
-full size also helps.
+Raise **Pre-click pause (ms)** (for example 1500). GSPro at the screen's full size also helps. Check the version
+first: the run's header in the log should start `AutoStart 2.3.3` or later.
+
+**The screens use different scale settings or resolutions.**
+From 2.3.3 that needs nothing: every screen may have its own scale (Settings > System > Display > Scale) and its
+own resolution. Check the run's header in the log: each screen should show its real resolution and its scale, and
+the line should end "positions are real pixels on every screen". On 2.3.2 and older, screens with different
+scale settings made AutoStart read only part of a window on the other screen: the Settings X was not clicked
+after a reconnect (log: `Settings panel not detected; nothing to close.`), or the FINDING BALL status was never
+seen and TRY CONNECTION was clicked again. Update to 2.3.3; nothing has to be changed in Windows.
+
+**GSPro is open but stays behind another window (a launcher's "Opening..." screen, for example).**
+From 2.3.3 AutoStart brings GSPro to the front by itself after 5 seconds (section 2, step 8b); the log line is
+`GSPro's window was behind another program's window (...) - brought it to the front`. If the line ends "but it is
+still behind", that other window is set to stay on top of everything: close it or switch that setting off in
+that program.
+
+**ProTee shows "This device is already connected."**
+From 2.3.3 AutoStart clicks its OK and carries on (section 2, step 11). It means TRY CONNECTION was clicked while
+the launch monitor was connected already; if it shows at every start, send the log.
 
 **It never finishes (the range is open, but it waits and then times out).**
 The last step needs ProTee's status, **FINDING BALL** or **READY FOR SHOT**, to be visible on a screen. If the
@@ -936,6 +985,8 @@ The watchdog (section 9). Both close by themselves.
   BA Bay Launcher (free) has its own start-up checks: https://github.com/DiyGolfGuy/BayLauncher
 - **Does it work with GSPro's new (November 2026) menu?** Yes, and with the older menu, and with GSPro versions that
   have no Configuration window.
+- **Do my screens need the same scale setting or resolution?** No. Each screen can have its own Windows scale
+  setting and resolution (section 2, step 4b).
 - **Can it run on a PC with one screen?** Yes, as long as the ProTee Labs status (FINDING BALL / READY FOR SHOT) is
   visible somewhere on the screen at the end (section 12, "It never finishes").
 - **How do I say thanks?** Only if the person asks: it is free; BA Custom Products sells golf sim control boxes and
@@ -948,7 +999,7 @@ The watchdog (section 9). Both close by themselves.
 
 ## 14. Code map
 
-Everything is in one file, `ProTeeAutoStart.ahk` (AutoHotkey v1.1, about 3,500 lines). Raw link:
+Everything is in one file, `ProTeeAutoStart.ahk` (AutoHotkey v1.1, about 3,900 lines). Raw link:
 https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk. If the whole
 file is too long to read at once, search it for the name of the function below. Sections are marked in the file
 with `; ====` banner comments.
@@ -974,6 +1025,10 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | GSPro update | `GSProUpdating` (used in `RunSequence`) | Recognises GSPro's launcher downloading an update; the loop pauses every clock while it shows. |
 | Connection fix | `DoConnectionFix`, `ClickTryConnection`, `WaitForConnect`, `FinishConnect` | Shelly power cycle, TRY CONNECTION (twice per attempt), the popup's CLOSE; the full reset when the attempts are used up. |
 | Connector warning | `IsConnectorWarning`, `FindWarningOk` | Recognises ProTee's "connector could not be found" box and finds its OK button. |
+| Already connected | `IsAlreadyConnected`, `FindAlreadyOk`, `AcceptAlreadyConnected` | Recognises ProTee's "This device is already connected." box, clicks its OK and counts the launch monitor as connected (used in `DoConnectionFix`, `WaitForConnect`, `FinishConnect` and step 2a of `RunSequence`). |
+| Real pixels | `UseRealPixels`, `ScreenScalePct`, `ScreensLine` | `UseRealPixels` asks Windows for per-monitor DPI awareness (`SetThreadDpiAwarenessContext`, -3) so positions are real pixels on every screen; it is called at the start and again in every function that reads or uses a position, because Windows can drop the setting for a moment. The other two write each screen's scale into the log. |
+| GSPro out of sight | `GSProCover`, `UncoverGSPro` | Says whether GSPro's main window is minimized or behind other programs' windows (9 spots), and brings it to the front (section 2, step 8b). |
+| Waiting note | `WaitingNote`, `LinesWith`, `ReadSpan` | The "Still waiting for ..." line after 30 quiet seconds; only the lines holding a word, for the update note; how much of the ProTee window a read covered. |
 | Settings X | `CloseSettingsPage`, `LocateSettingsX`, `FindXGlyph`, `XLit`, `CapturePixels`, `PointIsProTee`, `ComputeXPos`, `SeesGlyph`, `PixelColor`, `Lum` | Closes ProTee's Settings panel: `FindXGlyph` searches the top-right corner for an X shape, `PointIsProTee` checks the window under it, `CloseSettingsPage` clicks and reads again (3 tries). `ComputeXPos` + `SeesGlyph` are the old fixed spot, used only if the search finds nothing. |
 | Finish | `FinishUp`, `MenuClickArea`, `MenuIdleClickPoint` | The final click, mouse park and A press; the empty-spot click in stop-at-menu mode. |
 | Screen fingerprints | `IsGSProConfig`, `IsGSProMenu`, `IsPracticeRangeScreen`, `IsTroubleshootPopup`, `StatusGood`, `IsSettingsPanel` | Which words prove which screen is showing (table below). |
@@ -1004,6 +1059,8 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Connection popup | `failed to connect` or `connection troubleshooting` | `IsTroubleshootPopup` |
 | TRY CONNECTION | a line containing `try connection` (or `try conn`) | `ClickTryConnection` |
 | ProTee's connector warning | `connector could not be found`; or `could not be found` together with `gspro connector` | `IsConnectorWarning` |
+| "Already connected" box | `already connected` | `IsAlreadyConnected` |
+| That box's OK | a line that is exactly `ok` under the message; if it was not read, the spot centred under the message, 3.3 text lines down | `FindAlreadyOk` |
 | The warning's OK | a line that is exactly `ok`, below the warning's first line and under it; if the button's text was not read, the spot centred under the warning, 8.7 text lines below its first line | `FindWarningOk` |
 | Popup CLOSE | a line that is exactly `close` | `FindCloseButton` |
 | ProTee Settings panel | `settings` and one of `calibrate system`, `troubleshoot`, `game options`, `exit application`, `club bag`, `shot recording`, `physics`, `customize` (two of them for step 12 of section 2) | `IsSettingsPanel` |

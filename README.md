@@ -36,7 +36,9 @@ If ProTee Labs shows its warning "GSPro's ProTee VX connector could not be found
 
 If ProTee shows its "failed to connect" window, the tool power-cycles the launch monitor through a Shelly smart plug (if you have one; it skips the power cycle when ProTee has already reconnected by itself), clicks Try Connection, waits for FINDING BALL or READY FOR SHOT (clicking Try Connection a second time if the launch monitor needed longer to start), then closes the popup and ProTee's Settings panel with its small X in the top-right corner. It finds that X wherever it sits on your screen, checks the panel really closed, and clicks again if it didn't. A Settings panel that is still open once the launch monitor is ready is closed the same way before the tool finishes.
 
-It reads the screen using the OCR built into Windows, so it clicks the words that are actually on screen rather than firing blind clicks at fixed coordinates. That makes it tolerant of differences in layout, resolution, display scaling and load timing from one machine to the next.
+It reads the screen using the OCR built into Windows, so it clicks the words that are actually on screen rather than firing blind clicks at fixed coordinates. That makes it tolerant of differences in layout, resolution, display scaling and load timing from one machine to the next. Your screens don't need the same Windows scale setting or resolution: it works in real pixels on every screen.
+
+If GSPro is open but ends up behind another program's window (a launcher's loading screen, for example) or minimized, the tool brings it to the front. If ProTee answers Try Connection with "This device is already connected", it clicks OK and carries on.
 
 While the sequence runs, a small BA Custom Products banner sits along the bottom edge of the GSPro screen. It shows what the tool is doing ("Getting the bay ready", "Waiting for the launch monitor to connect", "Restarting the golf software - one moment") and, when the mouse and keyboard are paused, says so, so nobody thinks the bay is broken. It stays clear of every button the tool needs to click and goes away as soon as the bay is ready.
 
@@ -130,7 +132,9 @@ The `.exe` isn't code-signed yet, so Windows SmartScreen may show a blue "Window
 - If GSPro doesn't open, or doesn't come back within 3 minutes of a restart, it takes the next recovery step, and alerts when none is left, instead of keeping the bay paused.
 - Once GSPro is on the practice range, a timeout never closes anything, so a bay that is already in use is left alone. Only ProTee's "failed to connect" window can still lead to a restart from there.
 - A restart closes only GSPro, the ProTee United VX window and ProTee Labs, plus helpers still running from those programs' own folders (never Windows, a browser, Explorer, an AutoHotkey program or BA Remapper). It happens at most once per startup, plus once more with a power cycle when a Shelly plug is set.
-- It only clicks ProTee's Settings X, or OK on ProTee's connector warning, when the window under that spot is ProTee's own window.
+- It only clicks ProTee's Settings X, or OK on one of ProTee's warning boxes, when the window under that spot is ProTee's own window.
+- It only brings GSPro to the front once the ProTee United VX window says Connected, at most 3 times per startup.
+- If no golf software is open when it stops (started at the desktop by mistake, for example), it keeps no picture and no screen text.
 - An overall timeout stops it if something is wrong, and it can alert you over a webhook.
 - The banner is pinned to the bottom strip, clear of every button it reads or clicks.
 

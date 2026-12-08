@@ -4,7 +4,7 @@
 ;@Ahk2Exe-SetCompanyName BA Custom Products
 ;@Ahk2Exe-SetCopyright (c) 2026 BA Custom Products
 ;@Ahk2Exe-SetOrigFilename ProTeeAutoStart.exe
-;@Ahk2Exe-SetVersion 2.3.2.0
+;@Ahk2Exe-SetVersion 2.3.3.0
 ; ============================================================================
 ;  ProTee Auto-Start Sequencer  v2.3.2   (OCR / reads the screen)
 ;  BA Custom Products
@@ -122,6 +122,8 @@
 SetBatchLines, -1
 CoordMode, Mouse, Screen
 CoordMode, Pixel, Screen
+global gRealPixels := false       ; set by UseRealPixels(): every position is a real pixel position
+UseRealPixels()
 
 global SettingsDir := A_MyDocuments "\BA Custom Products\ProTee Auto-Start"
 global IniFile     := SettingsDir "\settings.ini"
@@ -170,8 +172,11 @@ global connLastText := "", connLogs := 0
 global connRelaunchTick := 0     ; when a restart started ProTee Labs again (0 = no restart pending)
 global cfgSeenTick := 0          ; when the GSPro Configuration dialog was first seen this run
 global settingsCloses := 0       ; times this run the loop tried to close a Settings panel left open
-global gVersion := "2.3.2"
+global gVersion := "2.3.3"
 global gReports := 0             ; failure reports written by this copy (capped, see FailureReport)
+global gLastLogTick := 0         ; when the last log line was written (see WaitingNote)
+global gAlreadyBox := false      ; ProTee's "already connected" box was just answered (see FinishConnect)
+global gAlreadyMisses := 0       ; times that box's OK could not be clicked (log cap)
 global connWarnTick := 0         ; when ProTee's "connector could not be found" warning was first seen this run
 global warnOkClicks := 0         ; times its OK was clicked once the connector was Connected
 global gShellyAlerted := false   ; "Shelly plug unreachable" goes out once per start
@@ -337,6 +342,7 @@ MaybeShowBanner() {
 }
 
 MonitorByIndex(n) {
+    UseRealPixels()
     SysGet, cnt, MonitorCount
     if (n < 1 || n > cnt)
         return ""
@@ -532,6 +538,7 @@ RunSequence() {
     ResetSequenceState()
     tries := 0, bannerShown := false
     connRestarts := 0, connRelaunchTick := 0
+    coverFixes := 0, waitNotes := 0
     Hotkey, ^+d, KillCombo, On UseErrorLevel   ; Ctrl+Shift+D = instant kill, lock or no lock
     Log("=== Startup sequence started ===")
     Log(RunHeader())
@@ -542,6 +549,7 @@ RunSequence() {
         LockInput(true)
 
     Loop {
+        UseRealPixels()
         MaybeShowBanner()
         if ((A_TickCount - startTick - pausedMs) > OverallTimeoutSec * 1000) {
             Log("Overall timeout reached.")
@@ -630,7 +638,7 @@ RunSequence() {
             && !WinRectByTitle("gspro configuration").found) {
             dbgUpdLogged := true
             Log("Note (not an error): the word 'update' is on screen but no 'Download Update' button was found."
-              . " This is normal while the launcher shows its update check. Screen text:`n" SubStr(full.text, 1, 1400))
+              . " This is normal while the launcher shows its update check. The line(s) with that word:`n" LinesWith(full, "update", 6))
         }
 
         ; --- 1) GSPro nav first (anchored to the GSPro window) ---
@@ -639,6 +647,8 @@ RunSequence() {
         ; fall back to it: a window-scoped read can miss when Windows reports a bad
         ; window rect (mixed display scaling) or the window is partly covered.
         if (!rangeClicked && !menuReady) {
+            if (UncoverGSPro(full))
+                continue
             if (!playClicked) {
                 cfg := ScanWin("gspro configuration")
                 if (!cfg.found) {
@@ -812,6 +822,16 @@ RunSequence() {
             continue
         }
 
+        ; --- 2a) ProTee's "This device is already connected." box on its own
+        ;     (the popup behind it not readable): OK, then the popup's CLOSE and
+        ;     the Settings X like after any reconnect.
+        if (alreadyClicks < 3 && pt.HasKey("win") && IsAlreadyConnected(pt)) {
+            alreadyClicks++
+            if (AcceptAlreadyConnected(pt))
+                FinishConnect()
+            continue
+        }
+
         ; --- 2b) ProTee's Settings panel still open while the launch monitor is
         ;     ready (left behind by a reconnect, or opened by ProTee itself): close
         ;     it with its X before finishing. Only on the ProTee window itself, and
@@ -866,8 +886,154 @@ RunSequence() {
             }
         }
 
+        ; Nothing written for 30 s: say what the start is waiting on, so a start
+        ; that sits still explains itself in the log (10 such lines a run at most).
+        if (waitNotes < 10 && (A_TickCount - gLastLogTick) > 30000) {
+            waitNotes++
+            Log(WaitingNote(full, pt))
+        }
+
         Sleep, %ScanGapMs%
     }
+}
+
+; Only the lines of a read that hold a word (never the whole screen: a desktop
+; or a browser may be showing), at most `most` of them, 120 characters each.
+LinesWith(scan, word, most := 6) {
+    out := "", n := 0
+    for i, ln in scan.lines {
+        if (!InStr(LowerStr(ln.text), word))
+            continue
+        out .= "  " SubStr(ln.text, 1, 120) "`n"
+        if (++n >= most)
+            break
+    }
+    return out
+}
+
+; One line on what the start is waiting for and what it can see right now.
+WaitingNote(full, pt) {
+    global
+    local what, c, g, cs, wr
+    if (!rangeClicked && !menuReady) {
+        if (!playClicked)
+            what := "GSPro's Configuration window or its main menu to show"
+        else if (!practiceClicked)
+            what := (WaitConnected && !connOk) ? "the ProTee United VX window to say Connected" : "GSPro's main menu (PRACTICE)"
+        else
+            what := "GSPro's practice screen (the PRACTICE RANGE tile)"
+    } else if (!StatusGood(pt))
+        what := "ProTee Labs to show FINDING BALL / READY FOR SHOT"
+    else
+        what := "the profile tab """ ProfileName """ on the ProTee window"
+    c := GSProCover()
+    g := !c.found ? (GSProWindowOpen() ? "open" : "not open") : c.covered ? c.why : "open and in front"
+    cs := ConnectorStatus(full)
+    wr := (ProTeeTitle != "") ? FindProTeeWindow() : {found: false}
+    return "Still waiting for " what ". GSPro's window: " g ". ProTee United VX: " ConnectorDesc(cs)
+         . ". ProTee window: " (wr.found ? wr.w "x" wr.h " at " wr.x "," wr.y : "not found") "."
+}
+
+; GSPRO IS OPEN BUT CAN'T BE SEEN.
+; Seen on a bay: GSPro's window ended up behind another program's full-screen
+; window (the bay's game menu) while AutoStart was reconnecting the launch
+; monitor on the other screen. GSPro's menu was there, but nothing on screen
+; showed it, so the start sat still. GSProCover says whether GSPro's main
+; window is minimized, or other programs' windows hold more of it than it does
+; itself (9 spots across the window are checked). ProTee Labs, the ProTee
+; United VX window and AutoStart's own strip don't count: they belong there.
+GSProCover() {
+    r := {found: false, covered: false, why: "", hwnd: 0}
+    UseRealPixels()
+    g := 0
+    WinGet, idList, List
+    Loop, %idList% {
+        id := idList%A_Index%
+        WinGetTitle, t, ahk_id %id%
+        if (t = "" || InStr(LowerStr(t), "configuration"))
+            continue
+        WinGet, exe, ProcessName, ahk_id %id%
+        if (SimRole(t, exe) != "GSPro")
+            continue
+        g := id
+        break
+    }
+    if (!g)
+        return r
+    r.found := true, r.hwnd := g
+    WinGet, mm, MinMax, ahk_id %g%
+    if (mm = -1) {
+        r.covered := true, r.why := "minimized"
+        return r
+    }
+    WinGetPos, gx, gy, gw, gh, ahk_id %g%
+    WinGet, gPid, PID, ahk_id %g%
+    me := DllCall("GetCurrentProcessId", "UInt")
+    own := 0, foreign := 0, by := ""
+    for i, fx in [0.2, 0.5, 0.8] {
+        for j, fy in [0.2, 0.5, 0.8] {
+            px := gx + Round(gw * fx), py := gy + Round(gh * fy)
+            h := DllCall("WindowFromPoint", "Int64", (py << 32) | (px & 0xFFFFFFFF), "Ptr")
+            if (!h)
+                continue
+            root := DllCall("GetAncestor", "Ptr", h, "UInt", 2, "Ptr")     ; GA_ROOT
+            if (root)
+                h := root
+            WinGet, pid, PID, ahk_id %h%
+            if (pid = gPid) {
+                own++
+                continue
+            }
+            if (pid = me)
+                continue
+            WinGetTitle, tt, ahk_id %h%
+            WinGet, ee, ProcessName, ahk_id %h%
+            if (SimRole(tt, ee) != "")
+                continue
+            foreign++
+            if (by = "")
+                by := ee
+        }
+    }
+    if (foreign >= 3 && foreign > own)
+        r.covered := true, r.why := "behind another program's window (" by ")"
+    return r
+}
+
+; When GSPro has been out of sight for 5 s, bring it to the front - what the
+; end of every start does anyway. Not while GSPro's Configuration window is
+; up, and not while the ProTee United VX window is still on its way to
+; Connected (bringing GSPro forward drops that window behind it). Three times
+; a run at most, 15 s apart, so it can never turn into a tug-of-war with a
+; window that insists on staying on top.
+UncoverGSPro(full) {
+    global WaitConnected, connOk, coverTick, coverFixes, coverLastTick
+    if (coverFixes >= 3)
+        return false
+    c := GSProCover()
+    if (!c.covered || WinRectByTitle("gspro configuration").found) {
+        coverTick := 0
+        return false
+    }
+    if (!coverTick)
+        coverTick := A_TickCount
+    if ((A_TickCount - coverTick) < 5000 || (coverLastTick && (A_TickCount - coverLastTick) < 15000))
+        return false
+    if (WaitConnected && !connOk) {
+        cs := ConnectorStatus(full)
+        if (cs.window && !cs.connected)
+            return false
+    }
+    coverFixes++, coverLastTick := A_TickCount, coverTick := 0
+    ; Two ways, both asked: make GSPro the active window (what the end of every
+    ; start does), and put it at the top of the stack of windows.
+    WinActivate, % "ahk_id " c.hwnd
+    WinSet, Top,, % "ahk_id " c.hwnd
+    Sleep, 800
+    c2 := GSProCover()
+    Log("GSPro's window was " c.why " - brought it to the front (" coverFixes " of 3)"
+      . (c2.covered ? ", but it is still " c2.why "." : "."))
+    return true
 }
 
 ; Everything a run (or a restart) starts from.
@@ -881,6 +1047,7 @@ ResetSequenceState() {
     cfgSeenTick := 0, settingsCloses := 0, connWarnTick := 0, warnOkClicks := 0
     gsproWaitTick := A_TickCount, tabWaitTick := 0, tabSkipped := false
     gsUpdTick := 0, gsUpdMs := 0
+    coverTick := 0, coverLastTick := 0, alreadyClicks := 0
 }
 
 ; Every end of a run goes through here. The mouse and keyboard are given back
@@ -1690,9 +1857,19 @@ ShellyUnreachableAlert() {
 DoConnectionFix() {
     global tries, MaxTries, OffSec, OnSec, ShellyIP, ReconnectWaitSec, gResetPowerTick
 
+    ; --- ProTee's own "This device is already connected." box is up: click its
+    ;     OK, then close the popup and the Settings panel. No power-cycle ---
+    s0 := ScanProTee()
+    if (IsAlreadyConnected(s0)) {
+        if (!AcceptAlreadyConnected(s0))
+            return false
+        FinishConnect()
+        return true
+    }
+
     ; --- Already connected again (ProTee reconnected by itself, popup still up):
     ;     no power-cycle, just close the popup and the Settings panel ---
-    if (StatusGood(ScanProTee())) {
+    if (StatusGood(s0)) {
         Log("The connection popup is up but the status already reads FINDING BALL / READY FOR SHOT - closing it, no power-cycle.")
         FinishConnect()
         return true
@@ -1804,18 +1981,79 @@ WaitForConnect(maxSec := 0) {
     Loop {
         Sleep, 1500
         waited += 1500
-        if (StatusGood(ScanProTee()))
+        s := ScanProTee()
+        if (StatusGood(s))
+            return true
+        ; ProTee answers a TRY CONNECTION it did not need with "This device is
+        ; already connected." - that is ProTee saying it is connected.
+        if (IsAlreadyConnected(s) && AcceptAlreadyConnected(s))
             return true
         if (waited >= maxSec * 1000)
             return false
     }
 }
 
+; ProTee's box "Warning - This device is already connected. - OK". It comes up
+; when TRY CONNECTION is clicked while the launch monitor is connected. Seen on
+; a bay where the status light could not be read: AutoStart clicked TRY
+; CONNECTION a second time, this box came up and nothing dealt with it.
+IsAlreadyConnected(scan) {
+    return InStr(scan.lc, "already connected") ? true : false
+}
+
+; That box's OK button. First choice: a line that is just "OK" under the
+; message. If the two letters were not read, the spot is worked out from the
+; message itself: the button sits centred under it, 3.3 text lines down (the
+; same at every screen size).
+FindAlreadyOk(scan) {
+    ml := FindLine(scan, "already connected")
+    if (!ml.found)
+        return {found: false}
+    best := {found: false}
+    for i, ln in scan.lines {
+        t := LowerStr(Trim(ln.text, " .`t"))
+        if (t != "ok" && t != "0k")
+            continue
+        cx := ln.x + ln.w // 2
+        if (ln.y <= ml.y || ln.y - ml.y > 8 * ml.h || cx < ml.x - ml.w // 4 || cx > ml.x + ml.w + ml.w // 4)
+            continue
+        if (!best.found || ln.y < best.y)
+            best := {found: true, x: ln.x, y: ln.y, w: ln.w, h: ln.h, text: ln.text, how: "read"}
+    }
+    if (best.found)
+        return best
+    cx := ml.x + ml.w // 2, cy := ml.y + ml.h // 2 + Round(3.3 * ml.h)
+    return {found: true, x: cx - 10, y: cy - 8, w: 20, h: 16, text: "OK", how: "position"}
+}
+
+; Click that OK. True when it was clicked: the launch monitor is connected
+; (ProTee's own word), whatever the status light reads.
+AcceptAlreadyConnected(scan) {
+    global gAlreadyBox, gAlreadyMisses
+    okb := FindAlreadyOk(scan)
+    if (!okb.found || !PointIsProTee(okb.x + okb.w // 2, okb.y + okb.h // 2)) {
+        if (++gAlreadyMisses <= 3)
+            Log("ProTee says ""This device is already connected"", but its OK button could not be clicked (another window is over it).")
+        return false
+    }
+    ClickLineObj(okb)
+    gAlreadyBox := true
+    Log("ProTee says ""This device is already connected"" - clicked OK"
+      . (okb.how = "position" ? " (the button's text was not read, so by its place under the message, at " (okb.x + okb.w // 2) "," (okb.y + okb.h // 2) ")." : "."))
+    Sleep, 900
+    return true
+}
+
 ; Status is good: close the troubleshooting popup, then close the Settings panel.
 FinishConnect() {
-    Log("Status reached FINDING BALL / READY FOR SHOT.")
+    global gAlreadyBox
+    Log(gAlreadyBox ? "The launch monitor is connected (ProTee's own word) - closing the popup."
+                    : "Status reached FINDING BALL / READY FOR SHOT.")
+    gAlreadyBox := false
     Loop, 2 {
         s := ScanProTee()
+        if (IsAlreadyConnected(s))             ; the box is still up (a click that did not take): OK once more
+            AcceptAlreadyConnected(s), gAlreadyBox := false, s := ScanProTee()
         cl := FindCloseButton(s)
         if (!cl.found)
             break
@@ -1841,7 +2079,7 @@ FinishConnect() {
 ;   4) after the click, read the window again: still open -> click again (3x)
 CloseSettingsPage(scan) {
     if (!IsSettingsPanel(scan)) {
-        Log("Settings panel not detected; nothing to close.")
+        Log("Settings panel not detected; nothing to close." ReadSpan(scan))
         return true
     }
     Loop, 3 {
@@ -1964,6 +2202,10 @@ FindXGlyph(area) {
         if (bw > 1.6 * bh || bh > 1.6 * bw)
             continue
         r := Max(1, Round(bw * 0.12))
+        ; The four side midpoints are looked at more tightly than the diagonals:
+        ; on a small X (12 to 14 px, a 1366x768 screen) a wider look reaches
+        ; the ends of its arms and the X was thrown out.
+        rm := Max(1, Round(bw * 0.08))
         d1 := 0, d2 := 0
         Loop, 9 {
             t := 0.1 + 0.8 * (A_Index - 1) / 8
@@ -1975,7 +2217,7 @@ FindXGlyph(area) {
         mx := (bx0 + bx1) // 2, my := (by0 + by1) // 2
         if (d1 < 7 || d2 < 7 || !XLit(B, W, H, mx, my, r))
             continue
-        if (XLit(B, W, H, bx0, my, r) || XLit(B, W, H, bx1, my, r) || XLit(B, W, H, mx, by0, r) || XLit(B, W, H, mx, by1, r))
+        if (XLit(B, W, H, bx0, my, rm) || XLit(B, W, H, bx1, my, rm) || XLit(B, W, H, mx, by0, rm) || XLit(B, W, H, mx, by1, rm))
             continue
         cx := x0 + mx, cy := y0 + my
         if (!best.found || cx > best.x || (cx = best.x && cy < best.y))
@@ -2004,6 +2246,7 @@ XLit(ByRef B, W, H, cx, cy, r) {
 ; Copy a screen rectangle into buf as 32-bit pixels (0xRRGGBB per UInt, rows
 ; top to bottom). One capture, read from memory - fast at any resolution.
 CapturePixels(x, y, w, h, ByRef buf) {
+    UseRealPixels()
     hdc := DllCall("GetDC", "Ptr", 0, "Ptr")
     mdc := DllCall("CreateCompatibleDC", "Ptr", hdc, "Ptr")
     hbm := DllCall("CreateCompatibleBitmap", "Ptr", hdc, "Int", w, "Int", h, "Ptr")
@@ -2026,6 +2269,7 @@ CapturePixels(x, y, w, h, ByRef buf) {
 ; ProTee window, or a window titled like it)? Guards every Settings-X click.
 PointIsProTee(x, y) {
     global ProTeeTitle
+    UseRealPixels()
     h := DllCall("WindowFromPoint", "Int64", (y << 32) | (x & 0xFFFFFFFF), "Ptr")
     if (!h)
         return false
@@ -2266,6 +2510,26 @@ FindWarningOk(scan) {
     return {found: true, x: cx - 10, y: cy - 8, w: 20, h: 16, text: "OK", how: "position"}
 }
 
+; How much of the ProTee window the last read covered: " (read 41 lines, from 2%
+; to 98% of the window's width)". Text that only starts a third of the way in
+; means part of the window was not read.
+ReadSpan(scan) {
+    if (!scan.HasKey("win") || scan.win.w <= 0)
+        return ""
+    n := 0, lo := "", hi := ""
+    for i, ln in scan.lines {
+        n++
+        a := ln.x - scan.win.x, b := a + ln.w
+        if (lo = "" || a < lo)
+            lo := a
+        if (hi = "" || b > hi)
+            hi := b
+    }
+    if (!n)
+        return " (nothing was read in the ProTee window)"
+    return " (read " n " lines in the ProTee window, from " Round(lo * 100 / scan.win.w) "% to " Round(hi * 100 / scan.win.w) "% of its width)"
+}
+
 ; ProTee's Settings panel: its title plus words from its menu. strict = at
 ; least two of them (used when nothing else says a Settings panel is expected).
 IsSettingsPanel(scan, strict := false) {
@@ -2284,6 +2548,7 @@ IsSettingsPanel(scan, strict := false) {
 ;  WINDOW-SCOPED + FULL-SCREEN OCR
 ; ===========================================================================
 WinRectByTitle(include, exclude := "") {
+    UseRealPixels()
     incL := LowerStr(include)
     excL := LowerStr(exclude)
     WinGet, idList, List
@@ -2319,7 +2584,63 @@ ScanWin(include, exclude := "") {
     return r
 }
 
+; REAL PIXEL POSITIONS ON EVERY SCREEN.
+; On a PC whose screens use different Windows scale settings (150% on the
+; projector, 125% on a touch screen, say) Windows hands a program like this one
+; made-up, "scaled" positions for windows and screens that are not on the main
+; screen - while screen captures and mouse clicks use real pixels. The two then
+; no longer line up: only part of a window on such a screen gets read (seen on a
+; bay: the left third of the ProTee window was never read, so its Settings panel
+; was never noticed and never closed). Asking Windows for per-monitor awareness
+; switches that scaling off, so a window's position, a capture and a click all
+; mean the same pixels. Windows 10 1607 and later; on an older Windows the call
+; does nothing and everything works as before.
+; Windows can drop the setting for a moment while one of this program's own
+; windows is moved or a message box is up, so it is asked for again wherever
+; positions are read, not just once at the start.
+UseRealPixels() {
+    global gRealPixels
+    DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
+    ctx := DllCall("GetThreadDpiAwarenessContext", "Ptr")
+    gRealPixels := (ctx && DllCall("GetAwarenessFromDpiAwarenessContext", "Ptr", ctx, "Int") = 2)
+    return gRealPixels
+}
+
+; One screen's own Windows scale setting, in percent ("" when Windows can't say).
+ScreenScalePct(l, t, r, b) {
+    VarSetCapacity(rc, 16, 0)
+    NumPut(l, rc, 0, "Int"), NumPut(t, rc, 4, "Int"), NumPut(r, rc, 8, "Int"), NumPut(b, rc, 12, "Int")
+    hMon := DllCall("MonitorFromRect", "Ptr", &rc, "UInt", 2, "Ptr")
+    dx := 0, dy := 0
+    if (!hMon || DllCall("shcore\GetDpiForMonitor", "Ptr", hMon, "Int", 0, "UInt*", dx, "UInt*", dy) != 0 || !dx)
+        return ""
+    return Round(dx / 96 * 100)
+}
+
+; "[1] 3456x2160 at 0,0 (main) 150%  [2] 1920x1080 at 3456,0 125%" plus how positions are measured.
+ScreensLine() {
+    global gRealPixels
+    UseRealPixels()
+    SysGet, cnt, MonitorCount
+    SysGet, prim, MonitorPrimary
+    s := "", first := "", mixed := false
+    Loop, %cnt% {
+        SysGet, m, Monitor, %A_Index%
+        pct := ScreenScalePct(mLeft, mTop, mRight, mBottom)
+        if (A_Index = 1)
+            first := pct
+        else if (pct != first)
+            mixed := true
+        s .= " [" A_Index "] " (mRight - mLeft) "x" (mBottom - mTop) " at " mLeft "," mTop (A_Index = prim ? " (main)" : "") (pct != "" ? " " pct "%" : "")
+    }
+    s .= gRealPixels ? "; positions are real pixels on every screen"
+                     : "; positions are as Windows reports them (this Windows can't give real pixels per screen"
+                       . (mixed ? " - the screens use different scale settings, so reading the other screens may be off)" : ")")
+    return s
+}
+
 ScanScreen() {
+    UseRealPixels()
     result := {lines: [], text: "", lc: ""}
     SysGet, monCount, MonitorCount
     Loop, %monCount% {
@@ -2354,6 +2675,7 @@ ScanProTee() {
 ; window, not a small child), which is the one with SUMMARY/JOHN/RANGE.
 FindProTeeWindow() {
     global ProTeeTitle
+    UseRealPixels()
     incL := LowerStr(ProTeeTitle)
     best := {found: false}
     bestArea := -1
@@ -2385,6 +2707,7 @@ FindProTeeWindow() {
 ; in real screen pixels.
 OcrRegion(x, y, w, h, scale := 1) {
     global hBanner, gBannerCloaked, gBannerVisible
+    UseRealPixels()
     o := {lines: [], text: ""}
     if (w <= 0 || h <= 0)
         return o
@@ -2551,6 +2874,7 @@ ClickLineObj(ln) {
 ; control is ready). ClickDelayMs is adjustable in Setup.
 ClickAt(x, y) {
     global ClickDelayMs
+    UseRealPixels()
     MouseMove, %x%, %y%, 10
     Sleep, %ClickDelayMs%
     Click
@@ -2562,6 +2886,7 @@ ClickAt(x, y) {
 ; real controls with names and exact screen positions. This is immune to display
 ; scaling, resolution, blur, and anything covering the window.
 FindPlayControl(hwnd) {
+    UseRealPixels()
     if (!hwnd)
         return {found: false}
     WinGet, cl, ControlList, ahk_id %hwnd%
@@ -2668,6 +2993,7 @@ GSProWindowOpen() {
 }
 
 MonitorOf(x, y) {
+    UseRealPixels()
     SysGet, cnt, MonitorCount
     Loop, %cnt% {
         SysGet, m, Monitor, %A_Index%
@@ -2768,9 +3094,10 @@ HttpGet(url) {
 FailureReport(reason, withText := true, pictures := true) {
     global
     local r, cnt, prim, m, mLeft, mTop, mRight, mBottom, i, n, id, t, pid, path, exe, x, y, w, h, mm, shown
-    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el, scr, k, golf
+    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el, scr, k, golf, nogolf
     if (++gReports > 6)                    ; a loop of failures must not flood the log or the disk
         return
+    UseRealPixels()
     FormatTime, stamp, , yyyyMMdd-HHmmss
     dir := SettingsDir "\failures"
     r := "===== FAILURE REPORT: " reason " =====`n"
@@ -2788,12 +3115,7 @@ FailureReport(reason, withText := true, pictures := true) {
     ; --- screens ---
     SysGet, cnt, MonitorCount
     SysGet, prim, MonitorPrimary
-    r .= "Screens (" cnt "), Windows scale setting " Round(A_ScreenDPI / 96 * 100) "%:"
-    Loop, %cnt% {
-        SysGet, m, Monitor, %A_Index%
-        r .= "  [" A_Index "] " (mRight - mLeft) "x" (mBottom - mTop) " at " mLeft "," mTop (A_Index = prim ? " (main)" : "")
-    }
-    r .= "`n"
+    r .= "Screens (" cnt "):" ScreensLine() "`n"
     ; --- windows on screen, top first ---
     r .= "Windows open (top first):`n"
     shown := 0
@@ -2839,8 +3161,13 @@ FailureReport(reason, withText := true, pictures := true) {
     r .= " (the main screen and the ones with the golf software)`n"
     ; --- pictures: one per such screen, made smaller, and only when the run
     ;     stops here; never more than 2 sets per start ---
+    ; No golf software open at all: whatever is on screen then (a desktop, a
+    ; browser) is not AutoStart's business - no picture and no screen text.
+    nogolf := !apps.list.Length() && !wr.found
     if (!FailurePictures)
         r .= "Pictures: switched off (settings.ini, [Recovery] FailurePictures=0)`n"
+    else if (nogolf)
+        r .= "Pictures and screen text: none (no golf software is open, so nothing on screen is kept)`n"
     else if (!pictures)
         r .= "Pictures: none (the run goes on after this)`n"
     else if (gPicSets >= 2)
@@ -2859,12 +3186,13 @@ FailureReport(reason, withText := true, pictures := true) {
     }
     PruneFailurePictures(dir)
     ; --- what the reader sees, screen by screen ---
-    if (withText) {
+    if (withText && !nogolf) {
         cs := ConnectorStatus()
         r .= "ProTee United VX window: " ConnectorDesc(cs) (cs.window ? " (read from " (cs.via != "" ? cs.via : "nothing readable") ")" : "") "`n"
         pt := ScanProTee()
         r .= "ProTee read: connection popup " YN(IsTroubleshootPopup(pt)) ", status FINDING BALL / READY FOR SHOT " YN(StatusGood(pt))
-           . ", Settings panel " YN(IsSettingsPanel(pt)) ", connector-not-found warning " YN(IsConnectorWarning(pt)) "`n"
+           . ", Settings panel " YN(IsSettingsPanel(pt)) ", connector-not-found warning " YN(IsConnectorWarning(pt))
+           . ", already-connected box " YN(IsAlreadyConnected(pt)) "`n"
         for k in scr {
             SysGet, m, Monitor, %k%
             o := OcrRegion(mLeft, mTop, mRight - mLeft, mBottom - mTop)
@@ -2906,12 +3234,7 @@ SettingsLine() {
 RunHeader() {
     global gVersion
     SysGet, cnt, MonitorCount
-    SysGet, prim, MonitorPrimary
-    s := "AutoStart " gVersion " (" (A_IsCompiled ? "program" : "script") ") on Windows " A_OSVersion ", scale " Round(A_ScreenDPI / 96 * 100) "%, " cnt " screen(s):"
-    Loop, %cnt% {
-        SysGet, m, Monitor, %A_Index%
-        s .= " [" A_Index "] " (mRight - mLeft) "x" (mBottom - mTop) " at " mLeft "," mTop (A_Index = prim ? " (main)" : "")
-    }
+    s := "AutoStart " gVersion " (" (A_IsCompiled ? "program" : "script") ") on Windows " A_OSVersion ", " cnt " screen(s):" ScreensLine()
     return s "`n  Settings: " SettingsLine()
 }
 
@@ -3039,7 +3362,8 @@ Alert(msg, stops := true) {
 }
 
 Log(msg) {
-    global LogFile
+    global LogFile, gLastLogTick
+    gLastLogTick := A_TickCount
     FormatTime, ts, , yyyy-MM-dd HH:mm:ss
     FileAppend, % "[" ts "] " msg "`n", %LogFile%
 }
@@ -3174,6 +3498,7 @@ BtnTestRead:
     Gui, Main:Submit, NoHide
     Gui, Main:Hide
     Sleep, 400
+    UseRealPixels()
 
     ; window titles (use these to fill in the ProTee window title, confirm GSPro)
     titles := ""
@@ -3346,6 +3671,7 @@ WriteAllSettings() {
 ;  WINDOWS OCR ENGINE  (malcev's proven AHK v1 core; word-rect extraction added)
 ; ===========================================================================
 HBitmapFromScreen(X, Y, W, H) {
+    UseRealPixels()
     HDC := DllCall("GetDC", "Ptr", 0, "UPtr")
     HBM := DllCall("CreateCompatibleBitmap", "Ptr", HDC, "Int", W, "Int", H, "UPtr")
     PDC := DllCall("CreateCompatibleDC", "Ptr", HDC, "UPtr")
