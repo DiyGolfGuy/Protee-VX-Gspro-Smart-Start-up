@@ -5,7 +5,7 @@ use, fix or change **ProTee AutoStart**, also called **VX Smart Start-up**. It e
 every setting, every message, and where each part lives in the code, so the assistant can walk the person through it
 one small step at a time.
 
-**For people:** copy this into your AI chat and then ask your question.
+**For people:** copy this into a new AI chat, then say what you need.
 
 ```
 Read this guide: https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ASK-AI.md
@@ -14,9 +14,14 @@ Then help me with ProTee AutoStart (VX Smart Start-up) on my golf sim PC. Go one
 exactly where to click, and wait for me to say what I see before the next step.
 ```
 
-If your AI cannot open links, download this file from the GitHub page and attach it to the chat instead.
+Easier from 2.3.4: in AutoStart's **Setup** window, click **Get help from an AI chat**. It copies that message with
+your AutoStart and Windows versions filled in; paste it into the chat with **Ctrl+V**.
 
-This guide matches **ProTee AutoStart 2.3.3**. If the code says something different from this guide, the code is
+If your AI cannot open links, attach this file to the chat instead. It is installed with the program
+(`ASK-AI.md`, in the program's folder; the Setup button above offers to open that folder), and it is on the GitHub
+page.
+
+This guide matches **ProTee AutoStart 2.3.4**. If the code says something different from this guide, the code is
 right.
 
 ---
@@ -25,25 +30,80 @@ right.
 
 You are helping a golf simulator owner or staff member. Most are not technical. Work like this:
 
-1. **Find out where they are first.** Ask the questions in [section 3](#3-before-setting-up-questions-to-ask) that
-   matter for their request. Do not ask all of them at once; two or three at a time is plenty.
+1. **Start with [section 0b](#0b-start-here-what-does-the-person-need).** Find out what they need and which
+   version they have, then follow the path there. Ask the questions in
+   [section 3](#3-before-setting-up-questions-to-ask) that matter for their request, two or three at a time, never
+   all at once.
 2. **One step at a time.** Give one numbered step (or a few very small ones), say exactly what to click, using the
    names that appear on their screen, and say what they should see afterwards. Then wait for their answer.
 3. **Use the real names.** Windows: Start button, Settings, File Explorer, Task Manager. This program: the **Setup**
-   window, the buttons **Test Power-Cycle**, **Test Screen Read**, **Start Sequence Now**, **Save**. Never make up a
-   button, menu, setting or key. If this guide does not cover something, read the code
-   ([ProTeeAutoStart.ahk](https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk);
+   window, the buttons **Test Power-Cycle**, **Test Screen Read**, **Start Sequence Now**, **Save**, **Get help
+   from an AI chat**. Never make up a button, menu, setting or key. If this guide does not cover something, read
+   the code ([ProTeeAutoStart.ahk](https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk);
    [section 14](#14-code-map) says where to look). If the code does not answer it either, say you are not sure.
 4. **Use the log.** When something goes wrong, the answer is nearly always in the log
-   ([section 11](#11-the-log)). Ask them to open it and paste the last run.
+   ([section 11](#11-the-log)). Ask them to open it and paste the last run, from the last
+   `=== Startup sequence started ===` down. Read it before you guess.
 5. **Explain the why in one sentence.** People trust a step more when they know what it is for.
 6. **Stay safe.** Do not tell anyone to switch off antivirus or other Windows protection across the whole PC. Do
    not suggest running ProTee Labs, GSPro or AutoStart as administrator (see
    [section 12](#12-fixing-problems), "Administrator"). An alert webhook address works like a password; tell them
-   not to post it publicly.
+   not to post it publicly. The log and the failure pictures show what was on the golf screens; tell them to look
+   them over before posting them anywhere public.
 7. **Code changes.** If they want to change how it works, explain the part of the code first
    ([section 14](#14-code-map) and [section 15](#15-changing-the-code-safely)), change as little as possible, and
    have them test with **Test Screen Read** and a real start before they rely on it.
+8. **Finish each answer with the next step** they should take (or "that's it, you're done"), so they never have to
+   guess what comes next.
+
+---
+
+## 0b. Start here: what does the person need?
+
+**First, the version.** Ask them to open the log ([section 11](#11-the-log)): the line under the last
+`=== Startup sequence started ===` begins `AutoStart 2.3.4 (program)` or similar. Or: Start > BA Custom Products >
+**ProTee AutoStart Setup**: from 2.3.4 the window's title bar names it ("ProTee Auto-Start 2.3.4 - Setup"), and so
+does the message the **Get help from an AI chat** button copies. A title without a number means 2.3.3 or older. Older than 2.3.4?
+Several problems below are fixed by updating ([section 4.2](#42-install), "Updating"); say so first.
+
+**Then pick the path:**
+
+| They say | Go to |
+|---|---|
+| "I want to install it" / "set it up" / "is it right for my bay?" | [Section 3](#3-before-setting-up-questions-to-ask) (a few questions), then [section 4](#4-setting-it-up-step-by-step) in order. |
+| "It didn't work" / "it stopped" / "it's stuck" / "something is wrong" | The table below, then [section 12](#12-fixing-problems). Ask for the log first. |
+| "I want it to do something different" | [Section 5](#5-every-setting) (every setting) before any code change. |
+| "What is it doing right now?" | The banner's words ([section 8](#8-the-banner)) and the log lines ([section 11](#11-the-log)). |
+| "How do I stop it / get my mouse back?" | **Esc** stops it at any time ([section 9](#9-stopping-it-and-the-safety-features)). |
+
+**What a good start looks like** (so you can tell them what "working" means): the PC signs in, a small
+"Starting ... in 5 seconds" box, ProTee Labs and GSPro open, a dark banner along the bottom of the GSPro screen
+says "Waiting for the launch monitor to connect", then "Launch monitor connected", GSPro is clicked to the range (or
+stops at the main menu), the banner disappears. About a minute in all. The log's run ends with
+`=== Sequence complete ===`.
+
+**Quick answers by what they see** (each links to the full answer):
+
+| What they see | Most likely | What to do |
+|---|---|---|
+| Nothing at all when the PC starts | AutoStart is not in the Startup folder, or the PC does not sign in by itself | [Section 12](#12-fixing-problems), "Nothing happens when the PC starts" |
+| Banner says "Paused - another program's screen is covering the golf software" | A full-screen screen from another program is over the golf software, for example a booking system's "bay reserved" screen. AutoStart waits for it on purpose. | Take that screen down its own way (staff usually have a key combination for it), or let the booking take it down. AutoStart carries on by itself. [Section 12](#12-fixing-problems), "The banner says Paused" |
+| A bay screen's staff key (the key combination staff press to take it down) does nothing while AutoStart runs | **Pause the mouse and keyboard** is on and that combination is not listed in Setup (or the version is 2.3.3 or older): the pause swallowed the key | Update to 2.3.4 and type that combination into **Keys still let through to other programs** in Setup. [Section 12](#12-fixing-problems), "A key does nothing while AutoStart runs" |
+| They pressed Esc and AutoStart stopped | That is what Esc does during a run | Start it again (Start > BA Custom Products > ProTee AutoStart), or restart the PC |
+| Banner stays on "Waiting for the launch monitor to connect" | The ProTee United VX window does not say Connected | [Section 12](#12-fixing-problems), "It waits on Waiting for the launch monitor" |
+| GSPro and ProTee Labs closed and opened again by themselves | AutoStart's restart: the launch monitor did not connect in time, or GSPro did not open | [Section 12](#12-fixing-problems), "It restarted the golf software" |
+| The range is open but the banner stays, and later it times out | It cannot read ProTee's FINDING BALL / READY FOR SHOT | [Section 12](#12-fixing-problems), "It never finishes" |
+| ProTee Labs jumps in front of GSPro for a moment, then GSPro comes back | One screen, or two showing the same picture: from 2.3.4 AutoStart looks at ProTee Labs that way. Normal. | Nothing; [section 2](#2-what-happens-when-it-runs-in-order), step 12c |
+| ProTee's connection popup ("failed to connect") stays up | The connection fix could not reconnect, or no Shelly plug | [Section 6](#6-the-shelly-plug-optional), [section 12](#12-fixing-problems) |
+| ProTee's Settings panel stays open after a reconnect | The X was not found or not clicked | [Section 12](#12-fixing-problems), "ProTee's Settings panel stays open" |
+| An alert arrived on their phone | The message says what happened | [Section 7](#7-alerts-on-your-phone-optional), the alert table |
+| Windows will not let the program run | It is not code-signed | [Section 12](#12-fixing-problems), "Windows blocks the program" |
+
+**Keep GSPro and ProTee Labs up to date too.** ProTee Labs' beta 1.12.23 (December 2026) handles VX errors better
+and sets the PC's network adapter for a steadier VX connection, so a bay that loses the launch monitor often may be
+helped by ProTee's updates before anything else (betas are ProTee's own; their page says to go back to the public
+release if one causes trouble). Release notes checked up to GSPro 4.2.1 (November 2026) and the ProTee Labs 1.12.23
+beta: nothing in them changes the screens AutoStart reads.
 
 ---
 
@@ -60,6 +120,10 @@ launch monitor with **ProTee Labs** and **GSPro**. When the bay PC starts, it:
   cycle of the launch monitor (when a **Shelly** plug is set),
 - can fix a failed launch monitor connection by turning its power off and on with a **Shelly** smart plug,
 - shows a small banner along the bottom of the GSPro screen saying what it is doing,
+- waits, without clicking, restarting or timing anything, while another program's full-screen window covers the
+  golf software (a booking system's "bay reserved" screen, for example), and carries on when it is gone,
+- works on one screen too (or two screens showing the same picture): it brings ProTee Labs in front of GSPro for a
+  moment to read it, then puts GSPro back,
 - then closes itself, leaving GSPro in front, ready for the first player.
 
 Facts worth knowing:
@@ -95,6 +159,9 @@ until it is finished or gives up.
 2. The run begins. It starts a small second copy of itself, the **watchdog**, which makes **Esc** stop AutoStart
    at any time, even if AutoStart freezes ([section 9](#9-stopping-it-and-the-safety-features)).
 3. If **Pause the mouse and keyboard while it runs** is ticked, the physical mouse and keyboard are paused now.
+   The keys listed under **Keys still let through to other programs** (for example a bay screen's
+   staff key) still get through to other programs
+   ([section 9](#9-stopping-it-and-the-safety-features)).
 4. The **banner** appears along the bottom of the screen GSPro is on (it waits up to 8 seconds for GSPro to appear,
    then uses the main screen). Its status line reads "Getting the bay ready".
 4b. **Real pixels on every screen.** At the start, and again before every read and every click, AutoStart asks
@@ -106,6 +173,19 @@ until it is finished or gives up.
 
 **Every pass of the loop, in this order**
 
+4c. **Another program's full-screen window over the golf software: pause.** First, every pass, AutoStart looks at
+   nine spots on each golf window (GSPro's and ProTee Labs'; before they are open, the main screen). If more than
+   half of the spots on any one of them belong to a window of another program that fills its whole screen and is
+   set to stay on top of everything (a booking system's "bay reserved" screen, a bay watcher's lock screen, on
+   every screen or only on the screen GSPro or ProTee Labs is on), the bay is not AutoStart's to use yet, so it
+   **pauses**: nothing is clicked, closed or restarted, and every clock (the overall timeout, the
+   Connected wait, the GSPro wait, a restart's wait) stands still. Banner: "Paused - another program's screen is
+   covering the golf software". The mouse and keyboard pause, if on, is lifted while it waits (staff may need them
+   on that screen) and put back after. There is no time limit: when the window goes (staff take it down with its
+   own key, or the booking starts), AutoStart carries on where it was. Log: `Paused: a full-screen window from
+   another program (name.exe) covers the golf software...` and `The window covering the golf software is gone
+   after N s - carrying on.` Windows that are see-through (overlays that let clicks pass) and windows of the golf
+   software itself never count. Before 2.3.4 such a window made the start run out of time and do the full reset.
 5. **ProTee update.** If the words **Download Update** are anywhere on screen, it clicks them and waits for the
    update to finish (banner: "Installing a ProTee update - one moment"). During the update the mouse and keyboard
    are given back, and the overall timer is paused. The update counts as finished when "Download Update" has gone
@@ -201,14 +281,15 @@ until it is finished or gives up.
    Configuration window is up, and not while the ProTee United VX window is open and has not said Connected yet
    (bringing GSPro forward drops that window behind it). At most 3 times per start, 15 seconds apart. A window
    that is set to stay on top of everything cannot be moved behind GSPro this way; the log then says GSPro is
-   still behind it.
+   still behind it. (One that also fills its whole screen is step 4c's pause instead.)
 9. **PRACTICE.** On the GSPro main menu (it recognises the menu by the words "practice" plus "local match",
    "challenges" or "online match") it clicks the **PRACTICE** tile. Works with the older menu and the new
    November 2026 menu. With **Stop at the GSPro main menu** ticked, it stops here instead (see step 13).
 10. **PRACTICE RANGE.** On the practice screen it clicks the **GSPRO PRACTICE RANGE** tile (the lower tile, not the
     big heading, not ON COURSE PRACTICE, not ADDITIONAL RANGES).
-11. **Connection popup (any time).** If ProTee shows its connection popup (the words **failed to connect** or
-    **connection troubleshooting**), it runs the connection fix ([section 6](#6-the-shelly-plug-optional)). If
+11. **Connection popup (any time).** If ProTee shows its connection popup (any one of its lines: **failed to
+    connect**, **connection troubleshooting** or **finding a solution**, or its two buttons **TRY CONNECTION** and
+    **CLOSE** together, so the popup is still known when another window covers its words), it runs the connection fix ([section 6](#6-the-shelly-plug-optional)). If
     ProTee's status already reads FINDING BALL or READY FOR SHOT (it reconnected by itself), it skips straight to
     closing the popup and the Settings panel, with no power cycle. Otherwise: power off and on with the Shelly plug
     if one is set, click **TRY CONNECTION**, wait for the status to read **FINDING
@@ -237,6 +318,25 @@ until it is finished or gives up.
     wait is unticked) and ProTee's "connector could not be found" warning is still on the ProTee window, AutoStart
     clicks its **OK** (twice per run at most), and only when the window under that spot is ProTee's own. It never
     clicks OK while it is still waiting for Connected.
+12c. **One screen: ProTee Labs behind GSPro.** On a PC with one screen, or two screens showing the same picture,
+    GSPro covers ProTee Labs (another program's window lying over ProTee Labs does the same), so ProTee's status, its player tabs and its connection popup cannot be read. When
+    most of the ProTee window is behind other windows (or it is minimized), AutoStart brings ProTee Labs to the
+    front for a moment, reads it, and puts GSPro back. Before GSPro is on the range (or the menu) that look comes
+    every 30 seconds, to catch ProTee's connection popup (the fix then runs with ProTee Labs in front, and GSPro is
+    put back before anything in GSPro is clicked). Once GSPro is on the range, ProTee Labs stays in front until its
+    status is read, and the finish puts GSPro back in front. Log, once per start: `ProTee Labs is behind other
+    windows (one screen, two screens showing the same picture, or another program's window over it) - bringing it
+    to the front for a moment to read it; GSPro goes back in front after.` and at the end `GSPro is back in front of ProTee Labs.`
+    Where ProTee Labs has a screen of its own, it is never hidden and none of this happens.
+12d. **Small text, and a second look.** ProTee's status (FINDING BALL / READY FOR SHOT) and its player tabs are small
+    text along the top of its window. When the normal read of the ProTee window does not find them, AutoStart
+    reads that top strip again at two or three times its size, which the Windows text reader reads more reliably.
+    Words are compared loosely everywhere: capital letters, punctuation, extra spaces and the common misreads
+    (0 for O; 1, l or ! for I) do not matter, but whole words must match (FINDING BALLS is not FINDING BALL).
+12e. **A ProTee message AutoStart does not know.** If ProTee Labs shows a box with words like "warning", "error",
+    "failed" or "unable" that is none of the boxes above, AutoStart clicks nothing on it and writes its lines into
+    the log once (`ProTee Labs shows a message AutoStart does not know (nothing is clicked on it). Its words: ...`),
+    at most 3 per start, so it can be added to a later version.
 13. **Finish.** When the range is open (or the main menu is reached in stop-at-menu mode) **and** ProTee's status
     reads **FINDING BALL** or **READY FOR SHOT**:
     - If a **Profile / player tab** is set (for example "John"), it clicks that tab in ProTee once. If the tab
@@ -246,6 +346,7 @@ until it is finished or gives up.
     - Stop at main menu: it clicks an empty spot of scenery on GSPro (to the right of the ProTee United VX window,
       never on text), so GSPro comes to the front and the ProTee United VX window drops behind it, then parks the
       mouse. No A press.
+    - If ProTee Labs was brought in front to be read (step 12c), GSPro is put back in front first.
     - It logs "=== Sequence complete ===", gives the mouse and keyboard back, removes the banner, and closes.
 
 **It gives up (with an alert) when:**
@@ -260,6 +361,9 @@ until it is finished or gives up.
   a GSPro update download; a restart starts this clock again). If GSPro has not reached the range by then, the full reset is tried first,
 - ProTee Labs cannot be found or cannot be closed for a restart,
 - a ProTee update does not finish within 12 minutes.
+
+**It never gives up while it is paused** behind another program's full-screen window (step 4c): that pause has no
+time limit, and the time it lasts is not counted against any limit above.
 
 **It stops quietly (no alert) when:** no Shelly plug is set and TRY CONNECTION did not reconnect, before or after
 the restart.
@@ -279,12 +383,19 @@ Ask what matters for the request:
 5. When GSPro starts, does a small window called **ProTee United VX** appear, saying "Waiting for LM to connect"
    and then "Connected"? (If not, they should untick **Wait for the ProTee United VX window to say Connected**.)
 6. Should the bay end on the **practice range** or on the **GSPro main menu**?
-7. How many screens, and which one shows GSPro? Which one shows the ProTee Labs window? (The ProTee Labs status,
-   FINDING BALL / READY FOR SHOT, has to be visible on a screen at the end; see section 12, "It never finishes".)
+7. How many screens, and which one shows GSPro? Which one shows the ProTee Labs window? (Any layout works: from
+   2.3.4, one screen or two screens showing the same picture are fine too, see section 2, step 12c. Knowing it
+   helps read the log.)
 8. How should AutoStart start: with Windows (most bays), or from a game launcher such as **BA Bay Launcher**?
 9. Is the ProTee VX powered through a **Shelly** smart plug? Do they want one? (Optional.)
 10. Do they want a phone alert when a bay fails to start? (Optional; needs a webhook service.)
 11. Should customers be kept from clicking while it works? (The **Pause the mouse and keyboard** option.)
+12. Does the bay PC run a booking or bay-control program that shows its own full-screen screen ("bay reserved", a
+    lock screen) and has a staff key to take it down? (AutoStart waits behind such a screen, section 2 step 4c,
+    and gives the mouse and keyboard back while it waits. If staff use a key combination to take that screen
+    down, type it into **Keys still let through to other programs** so it also works while AutoStart has the
+    keyboard paused. The field is blank on purpose: AutoStart cannot know a facility's staff key, and it should
+    not be printed anywhere a customer could read it.)
 
 ---
 
@@ -299,7 +410,7 @@ Ask what matters for the request:
    File Explorer, extract the zip, then open PowerShell in that folder (in the folder, type `powershell` in the
    address bar and press Enter) and run:
    ```
-   Get-FileHash .\ProTeeAutoStart-Setup-2.3.3.exe
+   Get-FileHash .\ProTeeAutoStart-Setup-2.3.4.exe
    ```
    The long number must match the one in the release notes (capital or small letters do not matter).
 
@@ -331,8 +442,10 @@ settings.
 
 1. Open Start > **BA Custom Products** > **ProTee AutoStart Setup**. (The very first time the program runs, Setup
    opens on its own.)
-2. The window is titled **ProTee Auto-Start - Setup**. Go through the fields with the person, top to bottom. Every
-   field is explained in [section 5](#5-every-setting). For most bays:
+2. The window is titled **ProTee Auto-Start 2.3.4 - Setup** (with the version; before 2.3.4 without it). From
+   2.3.4 it has two columns: the plug, ProTee, timing, alert and banner fields on the left; the boxes to tick, the
+   keys field and the buttons on the right (older versions: one long column). Go through the fields with the
+   person, left column first. Every field is explained in [section 5](#5-every-setting). For most bays:
    - **Shelly plug IP**: blank unless they have a Shelly plug ([section 6](#6-the-shelly-plug-optional)).
    - **Profile / player tab**: blank, or the exact name on the ProTee player tab to select.
    - **ProTee window title**: leave as `ProTee`.
@@ -344,6 +457,9 @@ settings.
      (it only does anything when a Shelly plug IP is set).
    - **Stop at the GSPro main menu**: their choice.
    - **Pause the mouse and keyboard while it runs**: their choice (recommended for bays customers walk into).
+   - **Keys still let through to other programs**: blank, unless the bay runs a booking or bay-control program
+     whose own screen staff take down with a key combination; then type that combination (for example
+     `Ctrl+Alt+K`), so it also works while AutoStart has the keyboard paused. Do not ask them to post it anywhere.
 3. Click **Save**. A box says "Settings saved." From now on, starting the program shows the countdown and runs.
 
 Closing the Setup window (the X, or Esc) closes the program without running anything.
@@ -484,6 +600,7 @@ OneDrive, it is in OneDrive's Documents folder). Most can be changed in the Setu
 | If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor (needs the Shelly plug) | `[Recovery] RestartPowerCycle` | 1 (ticked) | The full reset, the last step before giving up: everything is closed and the Shelly plug switches the launch monitor off and on before ProTee Labs is started again (section 2, step 8). Does nothing without a Shelly plug IP, or when `ConnectRestarts` is 0. Unticked = only the plain restart. |
 | Stop at the GSPro main menu | `[Options] StopAtMenu` | 0 (unticked) | Ticked = finish on the GSPro main menu instead of the practice range. |
 | Pause the mouse and keyboard while it runs | `[Options] LockInput` | 0 (unticked) | Ticked = physical mouse and keyboard do nothing while it works ([section 9](#9-stopping-it-and-the-safety-features)). |
+| Keys still let through to other programs | `[Options] PassKeys` | blank | Key combinations that get through the pause to other programs, for example the staff key of a bay booking screen. Several: separate with a comma (`Ctrl+Alt+K, Ctrl+Alt+J`). Modifiers: `Ctrl`, `Shift`, `Alt`, `Win`; the last part is one key (`F9`, `K`, `Home`...). Esc and a modifier on its own cannot be used; a combination that cannot be read is skipped and named in the log at the start of a run. Blank (the default) = no key gets through. Only needed with the pause on. Each facility types its own staff key: it is a secret of the facility, so never post it publicly. Before 2.3.4 there was no such setting and nothing got through. |
 
 About the monitor number: Windows' own screen numbers (Settings > System > Display > **Identify**) may not match
 the numbers AutoStart uses. `Auto` is right for nearly everyone. If a number is used, it must be **GSPro's** screen:
@@ -540,6 +657,7 @@ BannerMon=Auto
 [Options]
 StopAtMenu=0
 LockInput=0
+PassKeys=
 FreezeKillSec=30
 WaitConnected=1
 [State]
@@ -658,6 +776,8 @@ a QR code and a **status line** in yellow, with moving dots so people can see it
 | Restarting the golf software - one moment | The restart (section 2, step 8). |
 | Reconnecting the launch monitor - one moment | The connection fix (Shelly / TRY CONNECTION). |
 | Installing a ProTee update - one moment | A ProTee update is running. |
+| GSPro is installing an update - one moment | GSPro's launcher is downloading an update. |
+| Paused - another program's screen is covering the golf software | Another program's full-screen window (a bay booking screen, for example) is over the golf software; AutoStart waits for it to go (section 2, step 4c). |
 
 Under it, a smaller line says "The mouse and keyboard are paused until the bay is ready." when the pause is on,
 otherwise "This clears by itself when the bay is ready." If the status does not fit beside the advert, it takes the
@@ -684,8 +804,20 @@ slimmer strip with the status line, no logo, QR code or advert.
 - **Only one copy:** starting AutoStart again closes an older running copy.
 - **Mouse and keyboard pause** (option): mouse movement, the mouse buttons, the wheel and every key except Esc do
   nothing (Ctrl+Shift+D still works); AutoStart's own moves, clicks and its A press still go through. It needs no administrator rights.
-  It is lifted during a ProTee update (so someone can click a Windows permission box), and it is given back before
-  AutoStart closes at the end of every run, so a slow close can never keep the bay paused.
+  It is lifted during a ProTee update (so someone can click a Windows permission box) and while another program's
+  full-screen window covers the golf software (section 2, step 4c), and it is given back before AutoStart closes at
+  the end of every run, so a slow close can never keep the bay paused.
+- **Keys that still get through the pause** (`PassKeys`, blank by default): a key the pause swallows
+  never reaches Windows, so no other program sees it, not even one that listens for it in the background. That is
+  why, before 2.3.4, the staff key of a bay screen (the combination staff press to take a "bay reserved" screen
+  down) did nothing while AutoStart ran, and Esc, the one key let through, stopped AutoStart instead. Now, when the last key of a listed combination is pressed while its other keys are held, AutoStart
+  sends the whole combination on to Windows itself, held as long as the finger holds it, so a program that reads
+  the keyboard and one that registered the combination as a hotkey both get it. Only whole combinations get
+  through: its last key alone, or any other key, is still swallowed. The log says `Mouse and keyboard are paused,
+  but Ctrl+Alt+K was let through to the other programs.` (with the facility's own combination). Set the keys in
+  Setup (section 5). While AutoStart waits behind a bay screen (section 2, step 4c) the pause is lifted anyway, so
+  the staff key works then even with the field blank; the field matters for the moments before that, or when the
+  bay screen does not cover the golf software.
 - **What it closes:** nothing, except in its restart: GSPro, the ProTee United VX window's program and ProTee Labs,
   plus helpers still running from those programs' own folders. Never anything inside Windows, a browser, File
   Explorer, Notepad, VS Code, BA Remapper or any AutoHotkey program. Other bay tools (control box software,
@@ -717,7 +849,7 @@ runs are added at the bottom; the file is never emptied by AutoStart (delete it 
 **How to read a run:** find the last `=== Startup sequence started ===` and read down. The next line is the run's
 header: the AutoStart version, the Windows version, every screen with its size, position and Windows scale
 setting, whether positions are real pixels, and all the settings. For example:
-`AutoStart 2.3.3 (program) on Windows 10.0.26100, 2 screen(s): [1] 3840x2160 at 0,0 (main) 150% [2] 1920x1080 at
+`AutoStart 2.3.4 (program) on Windows 10.0.26100, 2 screen(s): [1] 3840x2160 at 0,0 (main) 150% [2] 1920x1080 at
 3840,0 125%; positions are real pixels on every screen`. A screen's size here is its real resolution. (2.3.2 and
 older showed a made-up size, such as 2304x1296 for a 1920x1080 screen, when the screens used different scale
 settings.)
@@ -728,7 +860,9 @@ quiet stop, a Settings panel that would not close, ESC, a freeze), AutoStart wri
 `===== FAILURE REPORT: <reason> =====` and ends with `===== END OF REPORT =====`. It lists:
 
 - the version, Windows, and whether AutoStart runs as administrator,
-- how far the run got (Play, PRACTICE, range, Connected, restarts used, power-cycle tries),
+- how far the run got (Play, PRACTICE, range, Connected, restarts used, power-cycle tries), how long it was paused
+  (behind another program's full-screen window, or for an update) and how many times ProTee Labs was brought in
+  front,
 - the settings (the alert link and the Shelly address only as "set" or "blank"),
 - every screen with its size, position and scale setting,
 - the windows that were open, top first, with their program name, size and position (a window's title is only
@@ -778,7 +912,13 @@ anywhere public.
 |---|---|
 | `=== Startup sequence started ===` | A run began. |
 | `Watchdog running - ESC always stops AutoStart...` | Watchdog is up. ("Watchdog could not start" = Esc handled by AutoStart itself; still works unless it freezes.) |
-| `Input lock ON` / `Input lock OFF.` | Mouse and keyboard pause on/off. |
+| `Input lock ON` / `Input lock OFF.` | Mouse and keyboard pause on/off. The ON line ends with the keys that still reach other programs (for example `Ctrl+Alt+K still reaches other programs`). |
+| `Mouse and keyboard are paused, but Ctrl+Alt+K was let through to the other programs.` (with the facility's own keys) | Someone pressed a key combination from **Keys still let through to other programs**; it went on to Windows (section 9). |
+| `Keys to let through that could not be read, left out: ...` | A combination in that setting is not written in a way AutoStart understands; write it like `Ctrl+Alt+K` (section 5). |
+| `Paused: a full-screen window from another program (name.exe) covers the golf software. Nothing is clicked, restarted or timed until it is gone...` | Section 2, step 4c. The program named is the one whose screen is up (a booking system's bay screen may show as `pythonw.exe` or `python.exe`). With `; the mouse and keyboard work again meanwhile.` the pause was lifted for that time. |
+| `The window covering the golf software is gone after N s - carrying on.` | That window went away; the start carries on with its clocks where they were. |
+| `ProTee Labs is behind other windows (one screen, ...) - bringing it to the front for a moment ...` / `GSPro is back in front of ProTee Labs.` | Section 2, step 12c: one screen, two showing the same picture, or another program's window lying over ProTee Labs. Normal. |
+| `ProTee Labs shows a message AutoStart does not know (nothing is clicked on it). Its words: ...` | Section 2, step 12e. Information for a later version; if it keeps a start from finishing, send the log. |
 | `Clicked Download Update` / `Update running` / `Update complete` | ProTee update handling. |
 | `Note (not an error): the word 'update' is on screen...` | Information only, once per run: the line or lines that hold that word (6 at most), never the rest of the screen. |
 | `Still waiting for ... GSPro's window: ... ProTee United VX: ... ProTee window: ...` | Nothing was written for 30 seconds: what the start is waiting for and what it can see right now (GSPro open and in front, behind another program, minimized or not open; what the ProTee United VX window says; where the ProTee window is). 10 such lines per start at most. |
@@ -853,6 +993,25 @@ AutoStart does not start ProTee Labs or GSPro at the beginning. Make ProTee Labs
 or from the launcher's card (section 4.8), and check ProTee Labs opens GSPro by itself. If it happens now and
 then, send the log: the failure report shows what was on the screen.
 
+**The banner says "Paused - another program's screen is covering the golf software".**
+Another program's full-screen window is over GSPro or ProTee Labs, set to stay on top of everything: usually a
+booking system's "bay reserved" screen between bookings, or a lock screen. AutoStart waits on purpose (section 2,
+step 4c): it clicks nothing and restarts nothing until that screen is gone, and the wait counts against no time
+limit. Take the screen down the way that program says (staff usually have a key combination for it; it gets
+through AutoStart's pause if it is listed in Setup, see the next answer), or let the booking take it down at the
+session's start. AutoStart then carries on by itself. The log line `Paused: ... (name.exe)` names the program whose
+screen it is. If the banner says Paused and no such screen is visible, send the log: a window that is invisible but
+set on top of everything and the size of the screen would cause it.
+
+**A key does nothing while AutoStart runs (a bay screen's staff key, for example).**
+With **Pause the mouse and keyboard while it runs** ticked, AutoStart swallows every key except Esc, and a
+swallowed key reaches no other program. From 2.3.4 the combinations in **Keys still let through to other programs** (Setup, under the pause box; blank by default) get through: hold the first keys, then press
+the last one, as usual. Check: the log's `Input lock ON` line ends with the keys that still reach other programs,
+and each time one gets through the log says `... was let through to the other programs.` Add the combination the
+other program uses if it is a different one (separate several with commas), **Save**, and try at the next start.
+On 2.3.3 or older there is no such setting: update. Note that **Esc** is never passed on: during a run it stops
+AutoStart.
+
 **It waits on "Waiting for the launch monitor to connect".**
 Look at the ProTee United VX window: does it really say Connected? If yes but AutoStart keeps waiting, run **Test
 Screen Read** while it says Connected and read the PROTEE UNITED VX WINDOW part: "counts as Connected" should be YES.
@@ -886,7 +1045,8 @@ clicks" show what it would click. If GSPro changed its menu words, the code need
 
 **Clicks land in the wrong place, or it misses buttons.**
 Raise **Pre-click pause (ms)** (for example 1500). GSPro at the screen's full size also helps. Check the version
-first: the run's header in the log should start `AutoStart 2.3.3` or later.
+first: the run's header in the log should start `AutoStart 2.3.4` (2.3.3 or later for screens with different scale
+settings).
 
 **The screens use different scale settings or resolutions.**
 From 2.3.3 that needs nothing: every screen may have its own scale (Settings > System > Display > Scale) and its
@@ -894,7 +1054,7 @@ own resolution. Check the run's header in the log: each screen should show its r
 the line should end "positions are real pixels on every screen". On 2.3.2 and older, screens with different
 scale settings made AutoStart read only part of a window on the other screen: the Settings X was not clicked
 after a reconnect (log: `Settings panel not detected; nothing to close.`), or the FINDING BALL status was never
-seen and TRY CONNECTION was clicked again. Update to 2.3.3; nothing has to be changed in Windows.
+seen and TRY CONNECTION was clicked again. Update to the newest version; nothing has to be changed in Windows.
 
 **GSPro is open but stays behind another window (a launcher's "Opening..." screen, for example).**
 From 2.3.3 AutoStart brings GSPro to the front by itself after 5 seconds (section 2, step 8b); the log line is
@@ -907,11 +1067,24 @@ From 2.3.3 AutoStart clicks its OK and carries on (section 2, step 11). It means
 the launch monitor was connected already; if it shows at every start, send the log.
 
 **It never finishes (the range is open, but it waits and then times out).**
-The last step needs ProTee's status, **FINDING BALL** or **READY FOR SHOT**, to be visible on a screen. If the
-ProTee Labs window is hidden behind GSPro or minimised, AutoStart cannot see it. Keep the ProTee Labs window
-visible on a screen (for example a second screen), or check the **ProTee window title** setting is `ProTee`. If a
-**Profile / player tab** is set, its words must match the tab exactly as shown; Test Screen Read shows whether
-`[profile] John: FOUND`.
+The last step needs ProTee's status, **FINDING BALL** or **READY FOR SHOT**. On **2.3.3 or older**, the ProTee Labs
+window had to be visible on a screen at the end: with one screen, or two screens showing the same picture
+(mirrored / "Duplicate these displays"), GSPro covers ProTee Labs and the start never finished (and in stop-at-menu
+mode the club-data window was never put behind GSPro). **Update to 2.3.4**: it brings ProTee Labs in front for a
+moment to read it and puts GSPro back (section 2, step 12c). On 2.3.4, if it still never finishes: check the
+**ProTee window title** setting is `ProTee`; check ProTee's status really shows FINDING BALL or READY FOR SHOT (not
+"NOT CONNECTED"); if a **Profile / player tab** is set, its words must match the tab as shown (Test Screen Read
+shows whether `[profile] John: FOUND`). Then send the log.
+
+**ProTee Labs jumps in front of GSPro for a moment.**
+That is 2.3.4 reading ProTee Labs on a PC where GSPro covers it (one screen, or two screens showing the same
+picture). GSPro comes back in front before anything in GSPro is clicked, and at the end. On a bay where ProTee
+Labs has its own screen it never happens.
+
+**GSPro gets stuck loading the practice range.**
+AutoStart's overall timeout, and then its full reset, catch a range that never finishes loading. If it happens
+often, make sure GSPro is up to date (GSPro's launcher has a "Force Download of Latest Version" box that downloads it
+again) and send the log.
 
 **ProTee's Settings panel stays open after a reconnect.**
 Read the log lines from `Clicked popup CLOSE` on. `Settings panel closed.` means it was closed (if it shows again,
@@ -987,8 +1160,12 @@ The watchdog (section 9). Both close by themselves.
   have no Configuration window.
 - **Do my screens need the same scale setting or resolution?** No. Each screen can have its own Windows scale
   setting and resolution (section 2, step 4b).
-- **Can it run on a PC with one screen?** Yes, as long as the ProTee Labs status (FINDING BALL / READY FOR SHOT) is
-  visible somewhere on the screen at the end (section 12, "It never finishes").
+- **Can it run on a PC with one screen, or with two screens showing the same picture?** Yes, from 2.3.4: it brings
+  ProTee Labs in front for a moment to read it and puts GSPro back (section 2, step 12c). Older versions needed the
+  ProTee Labs status visible somewhere at the end.
+- **My bay PC shows a booking system's "bay reserved" screen. Will AutoStart fight it?** No. From 2.3.4 it waits
+  behind it, clicking nothing and restarting nothing, and carries on when the screen is gone (section 2, step 4c).
+  The screen's staff key gets through AutoStart's mouse and keyboard pause when it is listed in Setup.
 - **How do I say thanks?** Only if the person asks: it is free; BA Custom Products sells golf sim control boxes and
   more at https://www.bacustomproducts.com, and there is a "Buy Bruce a coffee" page at
   https://www.bacustomproducts.com/coffee (a thank-you to BA Custom Products LLC; not a donation, and it unlocks
@@ -999,7 +1176,7 @@ The watchdog (section 9). Both close by themselves.
 
 ## 14. Code map
 
-Everything is in one file, `ProTeeAutoStart.ahk` (AutoHotkey v1.1, about 3,900 lines). Raw link:
+Everything is in one file, `ProTeeAutoStart.ahk` (AutoHotkey v1.1, about 4,300 lines). Raw link:
 https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk. If the whole
 file is too long to read at once, search it for the name of the function below. Sections are marked in the file
 with `; ====` banner comments.
@@ -1020,7 +1197,10 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Connected wait | `ConnectorReady`, `ConnectorDesc`, `ConnectorStatus`, `ConnectorLabel`, `ConnectorScreenRead`, `ConnectorRowRead`, `LooksConnected`, `EditDistance`, `WindowResponds` | Reads the ProTee United VX window three ways, checks twice, starts the restarts (`ConnRestartsAllowed` = plain restarts plus the one with a power cycle), and brings a restart forward when `IsConnectorWarning` sees ProTee's warning. |
 | Restart | `RestartSimApps`, `CloseSimApps`, `CloseLeftovers`, `AddSimDir`, `InSimDir`, `AllPids`, `SimAppsAlive`, `SimApps`, `SimRole`, `NeverClose`, `ProcessPathOf`, `RememberProTeePath`, `SavedPath`, `LaunchProgram` | Finds GSPro / ProTee United VX / ProTee Labs by window title, closes them and their leftovers, power-cycles the launch monitor when asked to (`RestartSimApps(true)`, the second restart), waits `RestartSettleSec`, starts ProTee Labs. `SimRole` holds the title rules, `NeverClose` the never-close list, `AddSimDir` the folder safety rules. |
 | Watchdog | `StartWatchdog`, `RunWatchdog`, `WdEsc`, `WdCombo`, `EnforceSingleInstance` | The second copy that owns Esc and closes a frozen AutoStart (after 5 s when the run had already finished). |
-| Mouse/keyboard pause | `LockInput`, `LockSwallow` | Swallows physical keys (all but Esc) and buttons; `BlockInput MouseMove`. |
+| Mouse/keyboard pause | `LockInput`, `LockSwallow`, `PassIfCombo`, `ModsHeld`, `ParsePassKeys`, `PassKeysText` | Swallows physical keys (all but Esc) and buttons; `BlockInput MouseMove`. `PassIfCombo` sends a whole `PassKeys` combination on to Windows when its last key is pressed with the others held; `ParsePassKeys` reads the setting. |
+| Bay screen pause | `BayBlocked`, `HoldClocks` | Says whether another program's stay-on-top, full-screen window covers most of 9 spots on each golf window (section 2, step 4c); `HoldClocks` moves every clock on by the time paused. |
+| One screen | `ProTeeHidden`, `PeekDue`, `PeekProTee`, `GSProBackInFront` | Says whether the ProTee window is behind other windows, brings it in front to read it, and puts GSPro back (section 2, step 12c). |
+| Small text, loose words | `ProTeeTopBand`, `StatusSeen`, `Fold`, `Says`, `NoteUnknownProTeeBox` | The enlarged second read of the top of the ProTee window; the loose word comparison every screen check uses; the log note for a ProTee box it does not know (section 2, steps 12d and 12e). |
 | ProTee update | `WaitOutUpdate` | Waits out an update, 90 s permission-box alert, 12 min limit. |
 | GSPro update | `GSProUpdating` (used in `RunSequence`) | Recognises GSPro's launcher downloading an update; the loop pauses every clock while it shows. |
 | Connection fix | `DoConnectionFix`, `ClickTryConnection`, `WaitForConnect`, `FinishConnect` | Shelly power cycle, TRY CONNECTION (twice per attempt), the popup's CLOSE; the full reset when the attempts are used up. |
@@ -1038,11 +1218,12 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Shelly | `PowerCycleShelly`, `ShellyUnreachableAlert`, `ShellySet`, `ShellyUrl`, `DetectShellyGen`, `HttpGet` | Plug on/off over the local network. |
 | Alert and log | `Alert`, `Log`, `UriEncode`, `RotateLog` | Notification, webhook call, log line, the 2 MB log turnover. |
 | Failure report | `FailureReport`, `WatchdogReport`, `RunHeader`, `SettingsLine`, `ReportScreens`, `ScreenNumberAt`, `SaveScreenPicture`, `PruneFailurePictures`, `YN` | The report block in the log and the screen pictures (section 11). `Alert` calls it; so do the quiet stops, the Settings-X failures and the watchdog. |
-| Setup window | `ShowGUI`, `BtnSave`, `BtnTestShelly`, `BtnTestRead`, `BtnStartNow`, `MainGuiClose` | The Setup window and its buttons. |
+| Setup window | `ShowGUI`, `BtnSave`, `BtnTestShelly`, `BtnTestRead`, `BtnStartNow`, `BtnAskAI`, `MainGuiClose` | The Setup window and its buttons. `BtnAskAI` copies the message for an AI chat. |
 | Settings file | `LoadSettings`, `WriteAllSettings` | Reads and writes `settings.ini` (section 5). |
 | Windows text reader | `HBitmapFromScreen`, `HBitmapFromScreenScaled`, `HBitmapToRandomAccessStream`, `ocr_words`, `HStringText`, `CreateClass`, `WaitForAsync`, cleanup helpers | Screen capture and Windows.Media.Ocr, returning each line and word with its screen position. |
 
-**The words it looks for** (all compared in small letters):
+**The words it looks for.** All compared loosely (`Says`, `Fold`): capital letters, punctuation and extra spaces do
+not matter, 0 counts as O and 1, l, ! and | count as I, and a phrase must match whole words.
 
 | Screen or button | Recognised by | Function |
 |---|---|---|
@@ -1056,7 +1237,7 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | PRACTICE RANGE tile | the words `gspro practice`; else the lowest line with `range` that is not `on course` or `additional` | `FindPracticeRangeTile` |
 | ProTee United VX window | window title contains `protee united` | `ConnectorStatus` |
 | Connected | status label starting `connected` (not `waiting for`, `to connect`, `connecting`, `disconnected`, `not connected`); or on screen, `connected` between `launch advanced` and `clear settings`, one letter of slack, not after `not` | `ConnectorLabel`, `ConnectorRowRead`, `LooksConnected` |
-| Connection popup | `failed to connect` or `connection troubleshooting` | `IsTroubleshootPopup` |
+| Connection popup | `failed to connect`, `connection troubleshooting` or `finding a solution` (any one of its lines), or `try connection` together with `close` (its two buttons) | `IsTroubleshootPopup` |
 | TRY CONNECTION | a line containing `try connection` (or `try conn`) | `ClickTryConnection` |
 | ProTee's connector warning | `connector could not be found`; or `could not be found` together with `gspro connector` | `IsConnectorWarning` |
 | "Already connected" box | `already connected` | `IsAlreadyConnected` |
@@ -1065,7 +1246,9 @@ means "a contains b". `ExitApp` ends the program (and with it the banner, the ho
 | Popup CLOSE | a line that is exactly `close` | `FindCloseButton` |
 | ProTee Settings panel | `settings` and one of `calibrate system`, `troubleshoot`, `game options`, `exit application`, `club bag`, `shot recording`, `physics`, `customize` (two of them for step 12 of section 2) | `IsSettingsPanel` |
 | Settings X | not words: a bright, roughly square mark in the ProTee window's top-right corner whose two diagonals and centre are lit and whose side midpoints are dark | `FindXGlyph` |
-| Ready (finish) | `finding ball` or `ready for shot` | `StatusGood` |
+| Ready (finish) | `finding ball` or `ready for shot`; read again at 2-3 times the size from the top of the ProTee window when the first read misses | `StatusGood`, `StatusSeen` |
+| Another program's bay screen | not words: a window of another program, set to stay on top of everything and filling its screen, over most of 9 spots on each golf window | `BayBlocked` |
+| A ProTee box it does not know | `warning`, `error`, `failed` or `unable`, and none of the boxes above (logged only) | `NoteUnknownProTeeBox` |
 | Player tab | a line that is exactly the name; else a line containing it | `FindTab` |
 | Windows it may close (restart only) | title contains `protee united`; title starts with `protee` (without `auto`); title `gspro` or `gspro configuration`, or starting `gspro` from a program named like gspro. Never chrome, msedge, firefox, opera, brave, iexplore, explorer, notepad, wordpad, code, autohotkey, proteeautostart or baremapper | `SimRole`, `NeverClose` |
 
@@ -1081,14 +1264,14 @@ When ProTee or GSPro changes a screen's words, AutoStart may stop recognising it
    reach launch monitor". In `IsTroubleshootPopup`:
    ```autohotkey
    IsTroubleshootPopup(scan) {
-       t := scan.lc
-       return (InStr(t, "failed to connect") || InStr(t, "connection troubleshooting"))
+       return (Says(scan, "failed to connect") || Says(scan, "connection troubleshooting") || Says(scan, "finding a solution")
+            || (Says(scan, "try connection") && Says(scan, "close")))
    }
    ```
-   add the new words, in small letters (the text is compared in small letters):
+   add the new words with another `Says` (it compares loosely, so capital letters do not matter):
    ```autohotkey
-       return (InStr(t, "failed to connect") || InStr(t, "connection troubleshooting")
-            || InStr(t, "unable to reach launch monitor"))
+       return (Says(scan, "failed to connect") || Says(scan, "connection troubleshooting") || Says(scan, "finding a solution")
+            || (Says(scan, "try connection") && Says(scan, "close")) || Says(scan, "unable to reach launch monitor"))
    ```
    Keep the old words, so older versions still work. Pick words that only appear on that screen.
 3. Test with the script: install AutoHotkey v1.1, close the installed AutoStart, double-click the changed
@@ -1118,7 +1301,7 @@ Rules that keep it safe:
 | `ProTeeAutoStart.ico` | The program icon (used when compiling). |
 | `ba_logo_white.png`, `ba_logo_black.png`, `ba_qr.png` | Banner and Setup window pictures, built into the compiled program (optional for the script). |
 | `README.md` | The front page for people. |
-| `ASK-AI.md` | This guide. |
+| `ASK-AI.md` | This guide. The installer also puts a copy next to the program, for an AI chat that cannot open links. |
 | `LICENSE` | MIT license. |
 | `.github/FUNDING.yml` | The links behind GitHub's Sponsor button. |
 

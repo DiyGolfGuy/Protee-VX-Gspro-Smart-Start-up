@@ -17,6 +17,10 @@ Then help me with ProTee AutoStart (VX Smart Start-up) on my golf sim PC. Go one
 exactly where to click, and wait for me to say what I see before the next step.
 ```
 
+From version 2.3.4 the **Get help from an AI chat** button in the Setup window copies that message for you, with your
+version filled in. If your AI can't open links, attach `ASK-AI.md` instead: the installer puts a copy next to the
+program, and the button offers to open that folder.
+
 ## What it does
 
 When it runs, it works through the sequence on its own:
@@ -39,6 +43,10 @@ If ProTee shows its "failed to connect" window, the tool power-cycles the launch
 It reads the screen using the OCR built into Windows, so it clicks the words that are actually on screen rather than firing blind clicks at fixed coordinates. That makes it tolerant of differences in layout, resolution, display scaling and load timing from one machine to the next. Your screens don't need the same Windows scale setting or resolution: it works in real pixels on every screen.
 
 If GSPro is open but ends up behind another program's window (a launcher's loading screen, for example) or minimized, the tool brings it to the front. If ProTee answers Try Connection with "This device is already connected", it clicks OK and carries on.
+
+If a booking system's "bay reserved" screen (or any other program's full-screen, stay-on-top window) is over the golf software, the tool waits behind it: nothing is clicked, restarted or timed until that screen is gone, and the mouse and keyboard pause is lifted while it waits. When staff take the screen down, or the booking starts, the tool carries on where it was.
+
+One screen, or two screens showing the same picture? GSPro then covers ProTee Labs, so the tool brings ProTee Labs in front for a moment to read it and puts GSPro back before it clicks anything in GSPro, and at the end.
 
 While the sequence runs, a small BA Custom Products banner sits along the bottom edge of the GSPro screen. It shows what the tool is doing ("Getting the bay ready", "Waiting for the launch monitor to connect", "Restarting the golf software - one moment") and, when the mouse and keyboard are paused, says so, so nobody thinks the bay is broken. It stays clear of every button the tool needs to click and goes away as soon as the bay is ready.
 
@@ -68,6 +76,7 @@ While the sequence is running:
 
 - **`ESC` stops it at any time** — including while the mouse and keyboard are paused, and even if AutoStart itself has frozen.
 - **`Ctrl+Shift+D` kills it instantly**, too.
+- **Other programs' key combinations still work** when you list them in Setup (blank by default): with the mouse and keyboard paused, the tool passes those combinations on, so a bay screen's staff key keeps working.
 - **If AutoStart ever stops responding for 30 seconds, it is closed automatically**, so a bay can never be left stuck. (Change the 30 with `FreezeKillSec` in `settings.ini`.)
 
 `Ctrl+Alt+Del` always works as well.
@@ -92,8 +101,9 @@ Everything is in the Setup window:
 - **If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor** — on by default; it only does anything when a Shelly plug IP is set. This is the full reset, the last step before the tool gives up: it restarts once more and has the Shelly plug switch the launch monitor off and on while everything is closed.
 - **Stop at the GSPro main menu** — tick this if you'd rather the bay finish on the GSPro main menu instead of going into the practice range. The tool still clicks Play and waits for the launch monitor to connect; then it clicks an empty spot on GSPro, to the right of the ProTee United VX window, so that window drops behind GSPro instead of sitting on top of the menu.
 - **Pause the mouse and keyboard while it runs** — tick this so a player who walks up early can't click or type over the tool while it's working. It's a guide, not a lock: the tool's own clicks still go through, `ESC` and `Ctrl+Shift+D` still stop it, it needs no administrator rights, and the mouse and keyboard are given back before the tool closes, however the run ends.
+- **Keys still let through to other programs** — key combinations the pause passes on to other programs, for example a bay screen's staff key. Blank by default (nothing gets through); type your own staff key there, and separate several with a comma. Keep that key to yourself: don't post it anywhere customers can read it.
 
-There are test buttons next to the settings: Test Power-Cycle fires the Shelly once so you can confirm the wiring, Test Screen Read runs a single OCR pass and shows what the tool currently sees (including what the ProTee United VX window says, and which programs a restart would close and reopen), and Start Sequence Now runs the full sequence immediately without rebooting.
+There are test buttons next to the settings: Test Power-Cycle fires the Shelly once so you can confirm the wiring, Test Screen Read runs a single OCR pass and shows what the tool currently sees (including what the ProTee United VX window says, and which programs a restart would close and reopen), and Start Sequence Now runs the full sequence immediately without rebooting. **Get help from an AI chat** copies a message to paste into your AI chat (see [Ask your AI](#ask-your-ai)).
 
 Settings and the activity log are saved in `Documents\BA Custom Products\ProTee Auto-Start\`. When a start fails, the log gets a full report (how far it got, which programs were open, what was on the golf software's screens) and a small picture of each of those screens is saved in the `failures` folder there, so a problem can be diagnosed from two files.
 
@@ -136,6 +146,7 @@ The `.exe` isn't code-signed yet, so Windows SmartScreen may show a blue "Window
 - It only brings GSPro to the front once the ProTee United VX window says Connected, at most 3 times per startup.
 - If no golf software is open when it stops (started at the desktop by mistake, for example), it keeps no picture and no screen text.
 - An overall timeout stops it if something is wrong, and it can alert you over a webhook.
+- While another program's full-screen, stay-on-top window covers the golf software (a "bay reserved" screen), it waits and does nothing, with no time limit, so it never restarts the golf software or power-cycles the launch monitor behind a screen that is up on purpose.
 - The banner is pinned to the bottom strip, clear of every button it reads or clicks.
 
 ## About BA Custom Products

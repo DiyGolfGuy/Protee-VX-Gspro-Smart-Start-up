@@ -4,7 +4,7 @@
 ;@Ahk2Exe-SetCompanyName BA Custom Products
 ;@Ahk2Exe-SetCopyright (c) 2026 BA Custom Products
 ;@Ahk2Exe-SetOrigFilename ProTeeAutoStart.exe
-;@Ahk2Exe-SetVersion 2.3.3.0
+;@Ahk2Exe-SetVersion 2.3.4.0
 ; ============================================================================
 ;  ProTee Auto-Start Sequencer  v2.3.2   (OCR / reads the screen)
 ;  BA Custom Products
@@ -150,6 +150,8 @@ global ClickDelayMs      := 1000      ; pause after moving the cursor, before cl
 global BannerMon         := "Auto"    ; banner monitor: Auto (follow GSPro), a number (1,2,...), or Off
 global StopAtMenu        := 0         ; 1 = end the sequence at the GSPro main menu instead of the practice range
 global LockInputWhileRunning := 0     ; 1 = physical mouse/keyboard locked while the sequence runs
+global PassKeys := ""                 ; key combos that still reach other programs while the pause is on (a bay screen's staff key); blank = none
+global gPassCombos := []              ; PassKeys, read (see ParsePassKeys)
 global FreezeKillSec     := 30        ; watchdog closes AutoStart if it stops responding this long
 global WaitConnected     := 1         ; 1 = no GSPro click until the ProTee United VX connector says Connected
 global ConnectWaitSec    := 120       ; how long to wait for Connected before restarting everything
@@ -172,11 +174,15 @@ global connLastText := "", connLogs := 0
 global connRelaunchTick := 0     ; when a restart started ProTee Labs again (0 = no restart pending)
 global cfgSeenTick := 0          ; when the GSPro Configuration dialog was first seen this run
 global settingsCloses := 0       ; times this run the loop tried to close a Settings panel left open
-global gVersion := "2.3.3"
+global gVersion := "2.3.4"
 global gReports := 0             ; failure reports written by this copy (capped, see FailureReport)
 global gLastLogTick := 0         ; when the last log line was written (see WaitingNote)
 global gAlreadyBox := false      ; ProTee's "already connected" box was just answered (see FinishConnect)
 global gAlreadyMisses := 0       ; times that box's OK could not be clicked (log cap)
+global gOcrMax := 0                    ; the largest picture side the Windows text reader takes (known after its first read)
+global gBlockTick := 0, gBlockMs := 0, gBlockRelock := false   ; a full-screen window of another program over the golf software: since when / time waited (BayBlocked)
+global gPeekOn := false, gPeekTick := 0, gPeekLogged := false, gPeeks := 0   ; ProTee Labs brought in front to be read (ProTeeHidden)
+global gUnknownBoxes := {}       ; ProTee boxes AutoStart does not know, logged once each
 global connWarnTick := 0         ; when ProTee's "connector could not be found" warning was first seen this run
 global warnOkClicks := 0         ; times its OK was clicked once the connector was Connected
 global gShellyAlerted := false   ; "Shelly plug unreachable" goes out once per start
@@ -540,8 +546,11 @@ RunSequence() {
     connRestarts := 0, connRelaunchTick := 0
     coverFixes := 0, waitNotes := 0
     Hotkey, ^+d, KillCombo, On UseErrorLevel   ; Ctrl+Shift+D = instant kill, lock or no lock
+    gPassCombos := ParsePassKeys(PassKeys, badKeys)
     Log("=== Startup sequence started ===")
     Log(RunHeader())
+    if (badKeys != "")
+        Log("Keys to let through that could not be read, left out: " badKeys ". Write them like Ctrl+Alt+K.")
     SetBannerStatus("Getting the bay ready")
     if (!StartWatchdog())                      ; the watchdog owns ESC; if it could not start,
         Hotkey, Esc, KillNow, On               ; this copy handles ESC itself
@@ -551,6 +560,46 @@ RunSequence() {
     Loop {
         UseRealPixels()
         MaybeShowBanner()
+
+        ; --- A full-screen window from another program covers the golf software
+        ;     (a bay screen between bookings: "BAY RESERVED"). Nothing can be read
+        ;     or clicked behind it and GSPro cannot be brought in front of it, so
+        ;     every clock stops - no timeout, no restart, no power cycle - until it
+        ;     is gone. Staff take it down with its own key, which the pause lets
+        ;     through (PassKeys); a booking takes it down by itself. Nothing is
+        ;     clicked while it waits, so the mouse and keyboard pause is lifted for
+        ;     that time (staff may need them on that screen) and put back after.
+        blk := BayBlocked()
+        if (blk.blocked) {
+            if (!gBlockTick) {
+                gBlockTick := A_TickCount
+                Log("Paused: a full-screen window from another program (" blk.who ") covers the golf software."
+                  . " Nothing is clicked, restarted or timed until it is gone"
+                  . (gInputLocked ? "; the mouse and keyboard work again meanwhile." : "."))
+                gBlockRelock := gInputLocked
+                if (gBlockRelock)
+                    LockInput(false)
+                SetBannerStatus("Paused - another program's screen is covering the golf software")
+            }
+            t0 := A_TickCount
+            Sleep, 1500
+            el := A_TickCount - t0
+            HoldClocks(el), gBlockMs += el
+            continue
+        }
+        if (gBlockTick) {
+            Log("The window covering the golf software is gone after " (A_TickCount - gBlockTick) // 1000 " s - carrying on.")
+            gBlockTick := 0
+            if (gBlockRelock)
+                LockInput(true)
+            gBlockRelock := false
+            SetBannerStatus("Getting the bay ready")
+        }
+        ; ProTee Labs was brought in front of GSPro to be read (one screen): GSPro
+        ; goes back in front before anything in GSPro is looked at or clicked.
+        if (gPeekOn && !rangeClicked && !menuReady)
+            GSProBackInFront()
+
         if ((A_TickCount - startTick - pausedMs) > OverallTimeoutSec * 1000) {
             Log("Overall timeout reached.")
             ; GSPro never got to the range (or the menu): the last resort before
@@ -598,14 +647,7 @@ RunSequence() {
             }
             Sleep, 2000
             el := A_TickCount - loopTick
-            pausedMs += el, gsUpdMs += el
-            gsproWaitTick := A_TickCount
-            if (connWaitStart)
-                connWaitStart += el
-            if (connRelaunchTick)
-                connRelaunchTick += el
-            if (connWarnTick)
-                connWarnTick += el
+            HoldClocks(el), gsUpdMs += el
             continue
         }
         if (gsUpdTick) {
@@ -804,6 +846,8 @@ RunSequence() {
 
         ; --- 2) ProTee popup (handled after GSPro nav, per real behavior) ---
         pt := ScanProTee()
+        if (pt.HasKey("win") && PeekDue() && ProTeeHidden(pt.win))
+            pt := PeekProTee(pt.win)
         if (IsTroubleshootPopup(pt)) {
             SetBannerStatus("Reconnecting the launch monitor - one moment")
             DoConnectionFix()
@@ -837,7 +881,7 @@ RunSequence() {
         ;     it with its X before finishing. Only on the ProTee window itself, and
         ;     only when its own menu is clearly showing. Two tries per run, each
         ;     with up to 3 checked clicks; after that the sequence finishes anyway.
-        if (settingsCloses < 2 && pt.HasKey("win") && StatusGood(pt) && IsSettingsPanel(pt, true)) {
+        if (settingsCloses < 2 && pt.HasKey("win") && StatusSeen(pt) && IsSettingsPanel(pt, true)) {
             settingsCloses++
             Log("ProTee's Settings panel is open while the launch monitor is ready - closing it (" settingsCloses " of 2).")
             CloseSettingsPage(pt)
@@ -859,10 +903,14 @@ RunSequence() {
             }
         }
 
+        NoteUnknownProTeeBox(pt)
+
         ; --- 3) done: status good AND range (or menu) up -> click profile tab -> exit ---
-        if ((rangeClicked || menuReady) && StatusGood(pt)) {
+        if ((rangeClicked || menuReady) && StatusSeen(pt)) {
             if (ProfileName != "" && !johnClicked) {
                 jl := FindTab(pt, ProfileName)
+                if (!jl.found)
+                    jl := FindTab(ProTeeTopBand(pt), ProfileName)
                 if (jl.found) {
                     ClickLineObj(jl), johnClicked := true
                     Log("Clicked profile tab: " ProfileName)
@@ -922,7 +970,7 @@ WaitingNote(full, pt) {
             what := (WaitConnected && !connOk) ? "the ProTee United VX window to say Connected" : "GSPro's main menu (PRACTICE)"
         else
             what := "GSPro's practice screen (the PRACTICE RANGE tile)"
-    } else if (!StatusGood(pt))
+    } else if (!StatusSeen(pt))
         what := "ProTee Labs to show FINDING BALL / READY FOR SHOT"
     else
         what := "the profile tab """ ProfileName """ on the ProTee window"
@@ -1036,6 +1084,259 @@ UncoverGSPro(full) {
     return true
 }
 
+; Every clock of the run stands still for el ms: the overall timeout, the 3
+; minutes GSPro gets to open, the wait for Connected, the warning's grace, the
+; profile tab's 45 s and the grace after a full reset. Used while GSPro installs
+; an update and while another program's screen covers the golf software.
+HoldClocks(el) {
+    global
+    pausedMs += el
+    gsproWaitTick := Min(gsproWaitTick + el, A_TickCount)
+    if (connWaitStart)
+        connWaitStart += el
+    if (connRelaunchTick)
+        connRelaunchTick += el
+    if (connWarnTick)
+        connWarnTick += el
+    if (tabWaitTick)
+        tabWaitTick += el
+    if (gResetPowerTick)
+        gResetPowerTick += el
+    coverTick := 0
+}
+
+; A FULL-SCREEN WINDOW FROM ANOTHER PROGRAM COVERS THE GOLF SOFTWARE.
+; A bay screen between bookings (a booking system's "bay reserved" screen) is
+; a window set to stay on top of everything, the size of a whole screen.
+; Looked at on the screens the golf software uses - GSPro's and ProTee Labs'
+; windows, or the main screen before either is open - at 9 spots across each:
+; a golf window is covered when most of its spots belong to stay-on-top windows
+; of other programs that fill their screen, and one covered golf window is
+; enough (a bay screen may sit on GSPro's screen only). AutoStart's own banner and the golf software
+; (GSPro, ProTee Labs, the ProTee United VX window) never count, and a small
+; stay-on-top window (a cheat sheet, a popup) is never most of the spots. A
+; normal window over GSPro (a launcher's "Opening..." screen) is not this: it
+; is brought behind GSPro instead (UncoverGSPro).
+BayBlocked() {
+    global ProTeeTitle
+    r := {blocked: false, who: ""}
+    UseRealPixels()
+    me := DllCall("GetCurrentProcessId", "UInt")
+    areas := []
+    for i, wr in [WinRectByTitle("gspro", "configuration"), WinRectByTitle("gspro configuration")
+                , (ProTeeTitle != "") ? FindProTeeWindow() : {found: false}] {
+        if (!wr.found || wr.w < 200 || wr.h < 150)
+            continue
+        WinGet, mm, MinMax, % "ahk_id " wr.hwnd
+        if (mm != -1)
+            areas.Push(wr)
+    }
+    if (!areas.Length()) {
+        SysGet, prim, MonitorPrimary
+        SysGet, m, Monitor, %prim%
+        areas.Push({x: mLeft, y: mTop, w: mRight - mLeft, h: mBottom - mTop})
+    }
+    ; Each golf window on its own: a bay screen may cover only the screen GSPro is on
+    ; (or only ProTee Labs' screen), and either is enough to stop the start.
+    seen := {}
+    for i, a in areas {
+        total := 0, hits := 0
+        for j, fx in [0.2, 0.5, 0.8] {
+            for k, fy in [0.2, 0.5, 0.8] {
+                px := a.x + Round(a.w * fx), py := a.y + Round(a.h * fy)
+                h := DllCall("WindowFromPoint", "Int64", (py << 32) | (px & 0xFFFFFFFF), "Ptr")
+                if (!h)
+                    continue
+                root := DllCall("GetAncestor", "Ptr", h, "UInt", 2, "Ptr")      ; GA_ROOT
+                if (root)
+                    h := root
+                if (!seen.HasKey(h)) {
+                    WinGet, pid, PID, ahk_id %h%
+                    WinGetTitle, tt, ahk_id %h%
+                    WinGet, ee, ProcessName, ahk_id %h%
+                    WinGet, ex, ExStyle, ahk_id %h%
+                    WinGetPos, wx, wy, ww, wh, ahk_id %h%
+                    mon := MonitorOf(wx + ww // 2, wy + wh // 2)
+                    fills := (ww * wh) >= 0.9 * (mon.w * mon.h)
+                    ; golf by its window AND its program (a bay screen titled "ProTee 1 reserved"
+                    ; is not ProTee Labs); a see-through overlay (WS_EX_TRANSPARENT) covers nothing
+                    golf := (SimRole(tt, ee) != "") && RegExMatch(LowerStr(ee), "protee|gsp")
+                    seen[h] := {mine: (pid = me), golf: golf, blocks: ((ex & 0x8) && !(ex & 0x20) && fills), exe: ee}
+                }
+                v := seen[h]
+                if (v.mine)
+                    continue
+                total++
+                if (v.golf || !v.blocks)
+                    continue
+                hits++
+                if (r.who = "")
+                    r.who := v.exe
+            }
+        }
+        if (total >= 3 && hits * 2 > total)
+            r.blocked := true
+    }
+    return r
+}
+
+; ONE SCREEN: PROTEE LABS BEHIND GSPRO.
+; On a PC with one screen (or two screens showing the same picture) GSPro
+; covers ProTee Labs, so ProTee's status (FINDING BALL), its player tab and its
+; connection popup can never be read, and the start can never finish. When most
+; of the ProTee window is behind other windows (or it is minimized), AutoStart
+; brings ProTee Labs to the front for a moment, reads it, and puts GSPro back.
+; Before GSPro is on the range (or the menu) that look comes every 30 s, to
+; catch ProTee's connection popup; once it is, ProTee Labs stays in front until
+; its status is read, and the finish puts GSPro back in front. Where ProTee Labs
+; has a screen of its own it is never hidden and none of this happens.
+ProTeeHidden(wr) {
+    if (!IsObject(wr) || !wr.found)
+        return false
+    WinGet, mm, MinMax, % "ahk_id " wr.hwnd
+    if (mm = -1)
+        return true
+    me := DllCall("GetCurrentProcessId", "UInt")
+    WinGet, ppid, PID, % "ahk_id " wr.hwnd
+    other := 0
+    for j, fx in [0.2, 0.5, 0.8] {
+        for k, fy in [0.2, 0.5, 0.8] {
+            px := wr.x + Round(wr.w * fx), py := wr.y + Round(wr.h * fy)
+            h := DllCall("WindowFromPoint", "Int64", (py << 32) | (px & 0xFFFFFFFF), "Ptr")
+            if (!h)
+                continue
+            root := DllCall("GetAncestor", "Ptr", h, "UInt", 2, "Ptr")
+            if (root)
+                h := root
+            WinGet, pid, PID, ahk_id %h%
+            if (pid = me || pid = ppid)
+                continue
+            WinGetTitle, tt, ahk_id %h%
+            WinGet, ee, ProcessName, ahk_id %h%
+            if (SimRole(tt, ee) = "ProTee United VX")       ; the small connector window belongs over it
+                continue
+            other++
+        }
+    }
+    return other >= 5
+}
+
+PeekDue() {
+    global rangeClicked, menuReady, gPeekOn, gPeekTick
+    if (rangeClicked || menuReady)
+        return true
+    return !gPeekOn && (!gPeekTick || (A_TickCount - gPeekTick) >= 30000)
+}
+
+PeekProTee(wr) {
+    global gPeekOn, gPeekTick, gPeekLogged, gPeeks
+    if (!gPeekLogged) {
+        gPeekLogged := true
+        Log("ProTee Labs is behind other windows (one screen, two screens showing the same picture, or another program's window over it)"
+          . " - bringing it to the front for a moment to read it; GSPro goes back in front after.")
+    }
+    WinGet, mm, MinMax, % "ahk_id " wr.hwnd
+    if (mm = -1)
+        WinRestore, % "ahk_id " wr.hwnd
+    WinActivate, % "ahk_id " wr.hwnd
+    WinSet, Top,, % "ahk_id " wr.hwnd
+    gPeekOn := true, gPeekTick := A_TickCount, gPeeks++
+    Sleep, 800
+    return ScanProTee()
+}
+
+GSProBackInFront() {
+    global gPeekOn
+    if (!gPeekOn)
+        return
+    gPeekOn := false
+    c := GSProCover()
+    if (!c.found)
+        return
+    WinActivate, % "ahk_id " c.hwnd
+    WinSet, Top,, % "ahk_id " c.hwnd
+    Sleep, 400
+}
+
+; ProTee's status and its player tabs sit in small letters along the top of its
+; window - about 10 to 14 pixels tall on a 1080p screen, where Windows' reader
+; misses a letter now and then. When the window read does not show what is
+; needed, that strip is read again on its own, enlarged so the letters are about
+; 24 pixels or more (2x at 4K, 3x below), once per window read.
+ProTeeTopBand(pt) {
+    if (!pt.HasKey("win") || !IsObject(pt.win) || !pt.win.found)
+        return {lines: [], text: "", lc: ""}
+    global gOcrMax
+    if (!pt.HasKey("band")) {
+        wr := pt.win
+        bh := Max(40, Round(wr.h * 0.10))
+        sc := (wr.h >= 1800) ? 2 : 3
+        while (sc > 1 && gOcrMax && wr.w * sc > gOcrMax)   ; a very wide window: no bigger than the reader takes
+            sc--
+        if (sc < 2) {
+            pt.band := {lines: [], text: "", lc: "", win: wr}
+            return pt.band
+        }
+        o := OcrRegion(wr.x, wr.y, wr.w, bh, sc)
+        pt.band := {lines: o.lines, text: o.text, lc: LowerStr(o.text), win: wr}
+    }
+    return pt.band
+}
+
+; FINDING BALL / READY FOR SHOT in the window read, or else in its top strip read enlarged.
+StatusSeen(pt) {
+    if (StatusGood(pt))
+        return true
+    b := ProTeeTopBand(pt)
+    return b.text != "" && StatusGood(b)
+}
+
+; WHAT THE READER SEES, FORGIVINGLY.
+; Windows' reader now and then takes an l or a 1 for an I, or a 0 for an O, and
+; breaks a line in two. Fold() makes those the same on both sides - the words
+; looked for and the words read - and keeps words whole, so "connected" never
+; matches inside "disconnected". Says(scan, "finding ball") is the check.
+Fold(t) {
+    t := LowerStr(t)
+    t := RegExReplace(t, "[1|!l]", "i")
+    t := StrReplace(t, "0", "o")
+    t := RegExReplace(t, "[^a-z]+", " ")
+    return " " Trim(t) " "
+}
+
+Says(scan, phrase) {
+    if (!IsObject(scan))
+        return false
+    if (!scan.HasKey("fold"))
+        scan.fold := Fold((scan.HasKey("text") && scan.text != "") ? scan.text : scan.lc)
+    return InStr(scan.fold, Fold(phrase)) ? true : false
+}
+
+; A BOX IN PROTEE LABS AUTOSTART DOES NOT KNOW. ProTee keeps adding messages (its
+; Dec 2026 beta: "better VX error handling"). Its words go into the log once,
+; nothing is clicked on it, so the next version can learn it. 3 per start at most.
+NoteUnknownProTeeBox(pt) {
+    global gUnknownBoxes
+    if (!pt.HasKey("win") || gUnknownBoxes.Count() >= 3)
+        return
+    if (!(Says(pt, "warning") || Says(pt, "error") || Says(pt, "failed") || Says(pt, "unable")))
+        return
+    if (IsTroubleshootPopup(pt) || IsConnectorWarning(pt) || IsAlreadyConnected(pt))
+        return
+    lines := "", n := 0
+    for i, ln in pt.lines {
+        if (!RegExMatch(LowerStr(ln.text), "warning|error|failed|unable|try again|retry|cancel|^\s*ok\s*$"))
+            continue
+        lines .= "  " SubStr(ln.text, 1, 120) "`n"
+        if (++n >= 8)
+            break
+    }
+    if (lines = "" || gUnknownBoxes.HasKey(lines))
+        return
+    gUnknownBoxes[lines] := 1
+    Log("ProTee Labs shows a message AutoStart does not know (nothing is clicked on it). Its words:`n" lines)
+}
+
 ; Everything a run (or a restart) starts from.
 ResetSequenceState() {
     global
@@ -1048,6 +1349,8 @@ ResetSequenceState() {
     gsproWaitTick := A_TickCount, tabWaitTick := 0, tabSkipped := false
     gsUpdTick := 0, gsUpdMs := 0
     coverTick := 0, coverLastTick := 0, alreadyClicks := 0
+    gBlockTick := 0, gBlockMs := 0, gBlockRelock := false, gPeekOn := false, gPeekTick := 0, gPeekLogged := false, gPeeks := 0
+    gUnknownBoxes := {}
 }
 
 ; Every end of a run goes through here. The mouse and keyboard are given back
@@ -1780,7 +2083,8 @@ LockInput(on) {
     }
     gInputLocked := on
     BannerLayout()                          ; the line under the status says why input is paused
-    Log(on ? "Input lock ON - physical mouse and keyboard paused while it works (ESC or Ctrl+Shift+D stops it)." : "Input lock OFF.")
+    Log(on ? "Input lock ON - physical mouse and keyboard paused while it works (ESC or Ctrl+Shift+D stops it"
+           . (gPassCombos.Length() ? "; " PassKeysText() " still reach" (gPassCombos.Length() = 1 ? "es" : "") " other programs" : "") ")." : "Input lock OFF.")
 }
 
 LockSwallow:
@@ -1788,7 +2092,103 @@ LockSwallow:
     ; GetKeyState "P" reads the physical state, which the hook tracks even for swallowed keys.
     if (A_ThisHotkey = "*SC020" && GetKeyState("Ctrl", "P") && GetKeyState("Shift", "P"))
         Gosub, KillCombo
+    else
+        PassIfCombo(A_ThisHotkey)
 return
+
+; KEYS THAT GET THROUGH THE PAUSE.
+; A key the pause swallows never reaches Windows at all: not the program in
+; front, not a hotkey another program registered, not the key state another
+; program reads. So a bay screen's staff key (the key combination staff press
+; to take a "bay reserved" screen down) did nothing while AutoStart ran, and
+; Esc - the one key let through - stops AutoStart. Now, when the last
+; key of a combo in PassKeys is pressed while its other keys are held, AutoStart
+; sends the whole combo on itself, held down as long as the finger holds it
+; (0.4 s at least, so a program that looks at the keyboard ten times a second
+; sees it). The combo's keys on their own stay paused, and so does everything
+; else. AutoStart's own hook ignores what AutoStart sends (SendLevel 0).
+PassIfCombo(hk) {
+    global gPassCombos
+    static busy := false
+    if (busy || !gPassCombos.Length())
+        return
+    best := ""
+    for i, c in gPassCombos
+        if (c.hk = hk && ModsHeld(c.mods) && (!IsObject(best) || c.mods.Length() > best.mods.Length()))
+            best := c
+    if (!IsObject(best))
+        return
+    busy := true
+    downs := "", ups := ""
+    for i, m in best.mods
+        downs .= "{" m " down}", ups := "{" m " up}" ups
+    SendInput, % "{Blind}" downs "{" best.key " down}"
+    t0 := A_TickCount
+    while (GetKeyState(best.key, "P") && (A_TickCount - t0) < 3000)
+        Sleep, 30
+    held := A_TickCount - t0
+    if (held < 400)
+        Sleep, % 400 - held
+    SendInput, % "{Blind}{" best.key " up}" ups
+    busy := false
+    Log("Mouse and keyboard are paused, but " best.text " was let through to the other programs.")
+}
+
+ModsHeld(mods) {
+    for i, m in mods {
+        if (m = "LWin") {
+            if (!GetKeyState("LWin", "P") && !GetKeyState("RWin", "P"))
+                return false
+        } else if (!GetKeyState(m, "P"))
+            return false
+    }
+    return true
+}
+
+; "Ctrl+Alt+K, Ctrl+Alt+Home" -> the combos, each {text, mods, key, hk}.
+; Modifiers: Ctrl, Shift, Alt, Win; the last key any AutoHotkey key name (F12,
+; Home, a letter). What cannot be read is left out and named in badOut.
+ParsePassKeys(str, ByRef badOut := "") {
+    out := [], badOut := ""
+    for i, raw in StrSplit(str, ",") {
+        raw := Trim(raw)
+        if (raw = "")
+            continue
+        parts := StrSplit(raw, "+"), mods := [], ok := true, key := ""
+        for j, part in parts {
+            part := Trim(part)
+            if (j < parts.Length()) {
+                m := LowerStr(part)
+                m := (m = "ctrl" || m = "control") ? "Ctrl" : (m = "shift") ? "Shift" : (m = "alt") ? "Alt"
+                   : (m = "win" || m = "windows") ? "LWin" : ""
+                if (m = "")
+                    ok := false
+                else
+                    mods.Push(m)
+            } else
+                key := part
+        }
+        sc := (key != "") ? GetKeySC(key) : 0
+        if (!ok || !sc || sc = 1 || RegExMatch(key, "i)^[lr]?(ctrl|control|shift|alt|win|windows)$")) {
+            badOut .= (badOut = "" ? "" : ", ") raw
+            continue
+        }
+        kn := GetKeyName(key), kn := (StrLen(kn) = 1) ? Format("{:U}", kn) : kn
+        txt := ""
+        for j, m in mods
+            txt .= (m = "LWin" ? "Win" : m) "+"
+        out.Push({text: txt kn, mods: mods, key: GetKeyName(key), hk: "*SC" Format("{:03X}", sc)})
+    }
+    return out
+}
+
+PassKeysText() {
+    global gPassCombos
+    t := ""
+    for i, c in gPassCombos
+        t .= (t = "" ? "" : ", ") c.text
+    return t
+}
 
 
 WaitOutUpdate() {
@@ -1869,7 +2269,7 @@ DoConnectionFix() {
 
     ; --- Already connected again (ProTee reconnected by itself, popup still up):
     ;     no power-cycle, just close the popup and the Settings panel ---
-    if (StatusGood(s0)) {
+    if (StatusSeen(s0)) {
         Log("The connection popup is up but the status already reads FINDING BALL / READY FOR SHOT - closing it, no power-cycle.")
         FinishConnect()
         return true
@@ -1982,7 +2382,7 @@ WaitForConnect(maxSec := 0) {
         Sleep, 1500
         waited += 1500
         s := ScanProTee()
-        if (StatusGood(s))
+        if (StatusSeen(s))
             return true
         ; ProTee answers a TRY CONNECTION it did not need with "This device is
         ; already connected." - that is ProTee saying it is connected.
@@ -1998,7 +2398,7 @@ WaitForConnect(maxSec := 0) {
 ; a bay where the status light could not be read: AutoStart clicked TRY
 ; CONNECTION a second time, this box came up and nothing dealt with it.
 IsAlreadyConnected(scan) {
-    return InStr(scan.lc, "already connected") ? true : false
+    return Says(scan, "already connected")
 }
 
 ; That box's OK button. First choice: a line that is just "OK" under the
@@ -2398,7 +2798,11 @@ MenuIdleClickPoint(gw, scan) {
 }
 
 FinishUp(menuMode := false) {
-    global gBannerMon
+    global gBannerMon, gPeekOn
+    if (gPeekOn) {
+        GSProBackInFront()
+        Log("GSPro is back in front of ProTee Labs.")
+    }
     gw := WinRectByTitle("gspro", "configuration")
     if (!gw.found && !GSProWindowOpen()) {
         Log("GSPro window not found for final focus / aim-reset; skipping.")
@@ -2461,20 +2865,21 @@ GSProUpdating(scan) {
     return (InStr(t, "do not close") || InStr(t, "downloading update") || InStr(t, "starting download")
          || InStr(t, "grabbing version") || RegExMatch(t, "downloading:? *\d+ *%")) ? true : false
 }
+; Any one of its three lines is enough, or its two buttons together (TRY
+; CONNECTION is on no other ProTee screen): on one screen the ProTee United VX
+; window, always on top, can sit over the popup's words.
 IsTroubleshootPopup(scan) {
-    t := scan.lc
-    return (InStr(t, "failed to connect") || InStr(t, "connection troubleshooting"))
+    return (Says(scan, "failed to connect") || Says(scan, "connection troubleshooting") || Says(scan, "finding a solution")
+         || (Says(scan, "try connection") && Says(scan, "close")))
 }
 StatusGood(scan) {
-    t := scan.lc
-    return (InStr(t, "finding ball") || InStr(t, "ready for shot"))
+    return (Says(scan, "finding ball") || Says(scan, "ready for shot"))
 }
 ; ProTee Labs' warning box: "GSPro's ProTee VX connector could not be found. If
 ; the ProTee VX option is not available in the GSPro connector window, ...".
 IsConnectorWarning(scan) {
-    t := scan.lc
-    return (InStr(t, "connector could not be found")
-         || (InStr(t, "could not be found") && InStr(t, "gspro connector"))) ? true : false
+    return (Says(scan, "connector could not be found")
+         || (Says(scan, "could not be found") && Says(scan, "gspro connector"))) ? true : false
 }
 
 ; The OK button of that warning. First choice: a line that is just "OK", below
@@ -2533,12 +2938,11 @@ ReadSpan(scan) {
 ; ProTee's Settings panel: its title plus words from its menu. strict = at
 ; least two of them (used when nothing else says a Settings panel is expected).
 IsSettingsPanel(scan, strict := false) {
-    t := scan.lc
-    if (!InStr(t, "settings"))
+    if (!Says(scan, "settings"))
         return false
     hits := 0
     for i, w in ["calibrate system", "troubleshoot", "game options", "exit application", "club bag", "shot recording", "physics", "customize"]
-        if (InStr(t, w))
+        if (Says(scan, w))
             hits++
     return hits >= (strict ? 2 : 1)
 }
@@ -2756,9 +3160,9 @@ FindLine(scan, needle) {
 }
 
 FindLineExact(scan, needle) {
-    nl := LowerStr(needle)
+    nl := Fold(needle)
     for i, ln in scan.lines {
-        if (LowerStr(Trim(ln.text)) = nl)
+        if (Fold(ln.text) = nl)
             return {found: true, x: ln.x, y: ln.y, w: ln.w, h: ln.h, text: ln.text}
     }
     return {found: false}
@@ -3094,7 +3498,7 @@ HttpGet(url) {
 FailureReport(reason, withText := true, pictures := true) {
     global
     local r, cnt, prim, m, mLeft, mTop, mRight, mBottom, i, n, id, t, pid, path, exe, x, y, w, h, mm, shown
-    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el, scr, k, golf, nogolf
+    local apps, p, role, roles, pt, cs, stamp, dir, pics, f, ok, o, ln, lines, wr, el, scr, k, golf, nogolf, held
     if (++gReports > 6)                    ; a loop of failures must not flood the log or the disk
         return
     UseRealPixels()
@@ -3105,7 +3509,10 @@ FailureReport(reason, withText := true, pictures := true) {
        . " on Windows " A_OSVersion (A_Is64bitOS ? " 64-bit" : " 32-bit") ", user " (A_IsAdmin ? "IS administrator" : "not administrator") "`n"
     if (gWdPid = "") {
         el := startTick ? (A_TickCount - startTick) // 1000 : 0
-        r .= "Run so far (" el " s" (pausedMs ? ", " pausedMs // 1000 " s of it on an update" : "") "): Play " YN(playClicked)
+        held := (gBlockMs >= 1000 ? gBlockMs // 1000 " s behind another program's full-screen window" : "")
+        held .= (pausedMs - gBlockMs >= 1000 ? (held = "" ? "" : ", ") (pausedMs - gBlockMs) // 1000 " s for an update" : "")
+        r .= "Run so far (" el " s" (held != "" ? ", paused " held : "")
+           . (gPeeks ? ", ProTee Labs brought in front " gPeeks " time(s)" : "") "): Play " YN(playClicked)
            . ", PRACTICE " YN(practiceClicked) ", range " YN(rangeClicked) ", main menu reached (stop-at-menu) " YN(menuReady)
            . ", ProTee United VX Connected " YN(connOk) ", restarts used " connRestarts " of " ConnRestartsAllowed() ", power-cycle tries " tries
            . ", Settings-panel closes " settingsCloses ", profile tab " YN(johnClicked) "`n"
@@ -3223,6 +3630,7 @@ SettingsLine() {
     global
     return "wait for Connected " (WaitConnected ? "on" : "off") " (" ConnectWaitSec " s, restarts " ConnectRestarts ", then one with a power-cycle " (RestartPowerCycle ? "on" : "off") ", settle " RestartSettleSec " s" ", warning grace " WarnRestartSec " s, GSPro given " GSProWaitSec " s to open), failure pictures " (FailurePictures ? "on" : "off")
          . ", stop at main menu " (StopAtMenu ? "on" : "off") ", pause mouse/keyboard " (LockInputWhileRunning ? "on" : "off")
+         . " (keys let through: " (Trim(PassKeys) != "" ? PassKeys : "none") ")"
          . ", banner " BannerMon ", ProTee title """ ProTeeTitle """, profile tab " (ProfileName != "" ? """" ProfileName """" : "blank")
          . ", Shelly " (ShellyIP != "" ? "set (gen " (ShellyGen != "" ? ShellyGen : "?") ", " MaxTries " tries, off " OffSec " s, on " OnSec " s)" : "blank")
          . ", alert link " (AlertURL != "" ? "set" : "blank")
@@ -3386,13 +3794,16 @@ UriEncode(str) {
 ;  SETUP / TEST GUI
 ; ===========================================================================
 ShowGUI:
+    ; Two columns and a band along the bottom, so the window fits a 1080-line screen
+    ; even at 150% Windows scaling (one column was about 1000 lines tall at 100%).
     Gui, Main:Destroy
-    Gui, Main:New, +AlwaysOnTop, ProTee Auto-Start - Setup
+    Gui, Main:New, +AlwaysOnTop, % "ProTee Auto-Start " gVersion " - Setup"
     Gui, Main:Margin, 14, 12
     Gui, Main:Font, s9
 
-    Gui, Main:Add, Text, , Shelly plug IP (the plug powering the VX):
-    Gui, Main:Add, Edit, vShellyIP w240, %ShellyIP%
+    ; --- left column: the plug, ProTee, timing, alerts, banner ---
+    Gui, Main:Add, Text, xm ym Section vSetupTop, Shelly plug IP (the plug powering the VX):
+    Gui, Main:Add, Edit, xm y+4 vShellyIP w240, %ShellyIP%
     Gui, Main:Add, Button, x+8 yp-1 gBtnTestShelly, Test Power-Cycle
 
     Gui, Main:Add, Text, xm y+12, Profile / player tab to click in ProTee (e.g. John). Blank = skip:
@@ -3402,18 +3813,18 @@ ShowGUI:
     Gui, Main:Add, Edit, xm y+4 vProTeeTitle w240, %ProTeeTitle%
 
     Gui, Main:Add, Text, xm y+12, Timing (seconds):
-    Gui, Main:Add, Text, xm+10 y+6 w170, Plug OFF duration:
-    Gui, Main:Add, Edit, x+6 yp-3 w60 vOffSec, %OffSec%
-    Gui, Main:Add, Text, xm+10 y+6 w170, Wait after power ON:
-    Gui, Main:Add, Edit, x+6 yp-3 w60 vOnSec, %OnSec%
-    Gui, Main:Add, Text, xm+10 y+6 w170, Wait for reconnect:
-    Gui, Main:Add, Edit, x+6 yp-3 w60 vReconnectWaitSec, %ReconnectWaitSec%
-    Gui, Main:Add, Text, xm+10 y+6 w170, Wait for Connected:
-    Gui, Main:Add, Edit, x+6 yp-3 w60 vConnectWaitSec, %ConnectWaitSec%
-    Gui, Main:Add, Text, xm+10 y+6 w170, Overall timeout:
-    Gui, Main:Add, Edit, x+6 yp-3 w60 vOverallTimeoutSec, %OverallTimeoutSec%
-    Gui, Main:Add, Text, xm+10 y+6 w170, Pre-click pause (ms):
-    Gui, Main:Add, Edit, x+6 yp-3 w60 vClickDelayMs, %ClickDelayMs%
+    Gui, Main:Add, Text, xm+10 y+6 w120, Plug OFF duration:
+    Gui, Main:Add, Edit, x+6 yp-3 w50 vOffSec, %OffSec%
+    Gui, Main:Add, Text, xm+200 yp+3 w120, Wait after power ON:
+    Gui, Main:Add, Edit, x+6 yp-3 w50 vOnSec, %OnSec%
+    Gui, Main:Add, Text, xm+10 y+6 w120, Wait for reconnect:
+    Gui, Main:Add, Edit, x+6 yp-3 w50 vReconnectWaitSec, %ReconnectWaitSec%
+    Gui, Main:Add, Text, xm+200 yp+3 w120, Wait for Connected:
+    Gui, Main:Add, Edit, x+6 yp-3 w50 vConnectWaitSec, %ConnectWaitSec%
+    Gui, Main:Add, Text, xm+10 y+6 w120, Overall timeout:
+    Gui, Main:Add, Edit, x+6 yp-3 w50 vOverallTimeoutSec, %OverallTimeoutSec%
+    Gui, Main:Add, Text, xm+200 yp+3 w120, Pre-click pause (ms):
+    Gui, Main:Add, Edit, x+6 yp-3 w50 vClickDelayMs, %ClickDelayMs%
 
     Gui, Main:Add, Text, xm y+14 w380, Alert webhook URL (optional - e.g. a Twilio or webhook relay):
     Gui, Main:Add, Edit, xm y+4 vAlertURL w380, %AlertURL%
@@ -3421,53 +3832,83 @@ ShowGUI:
     Gui, Main:Add, Text, xm y+12 w380, Banner display monitor (Auto follows GSPro; or a number like 1 or 2; or Off):
     Gui, Main:Add, Edit, xm y+4 vBannerMon w240, %BannerMon%
 
-    Gui, Main:Add, Checkbox, xm y+12 w380 vWaitConnected Checked%WaitConnected%, Wait for the ProTee United VX window to say Connected before clicking GSPro (if it doesn't in time, close and reopen GSPro and ProTee once)
-    Gui, Main:Add, Checkbox, xm y+8 w380 vRestartPowerCycle Checked%RestartPowerCycle%, If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor (needs the Shelly plug)
-    Gui, Main:Add, Checkbox, xm y+8 vStopAtMenu Checked%StopAtMenu%, Stop at the GSPro main menu (don't open the practice range)
-    Gui, Main:Add, Checkbox, xm y+8 w380 vLockInputWhileRunning Checked%LockInputWhileRunning%, Pause the mouse and keyboard while it runs (its own clicks still work; ESC or Ctrl+Shift+D stops it)
+    ; --- right column: what it does, the buttons ---
+    Gui, Main:Add, Checkbox, xs+412 ys w384 vWaitConnected Checked%WaitConnected%, Wait for the ProTee United VX window to say Connected before clicking GSPro (if it doesn't in time, close and reopen GSPro and ProTee once)
+    Gui, Main:Add, Checkbox, xs+412 y+8 w384 vRestartPowerCycle Checked%RestartPowerCycle%, If that doesn't fix it, close and reopen them once more with a power-cycle of the launch monitor (needs the Shelly plug)
+    Gui, Main:Add, Checkbox, xs+412 y+8 w384 vStopAtMenu Checked%StopAtMenu%, Stop at the GSPro main menu (don't open the practice range)
+    Gui, Main:Add, Checkbox, xs+412 y+8 w384 vLockInputWhileRunning Checked%LockInputWhileRunning%, Pause the mouse and keyboard while it runs (its own clicks still work; ESC or Ctrl+Shift+D stops it)
+    Gui, Main:Add, Text, xs+430 y+8 w366, Keys still let through to other programs while it is paused, for example the key combination staff press to take down a bay booking screen (blank = none; several: separate with a comma):
+    Gui, Main:Add, Edit, xs+430 y+4 w240 vPassKeys, %PassKeys%
 
-    Gui, Main:Add, Button, xm y+16 w160 gBtnTestRead, Test Screen Read
-    Gui, Main:Add, Button, x+8 w130 gBtnStartNow, Start Sequence Now
-    Gui, Main:Add, Button, x+8 w70 gBtnSave Default, Save
+    Gui, Main:Add, Button, xs+412 y+16 w130 gBtnTestRead, Test Screen Read
+    Gui, Main:Add, Button, x+8 w140 gBtnStartNow, Start Sequence Now
+    Gui, Main:Add, Button, x+8 w98 gBtnSave Default, Save
+    Gui, Main:Add, Button, xs+412 y+8 w384 gBtnAskAI, Get help from an AI chat (copies a message to paste into it)
 
-    Gui, Main:Add, Text, xm y+12 w380 cGray, Once saved, launching this normally (e.g. from the Startup folder) auto-runs after a short countdown; press S then for Setup. ESC or Ctrl+Shift+D stops it at any time, even with the pause on.
+    Gui, Main:Add, Text, xs+412 y+12 w384 cGray vSetupNote, Once saved, it runs by itself after a short countdown when started normally (press S then for Setup). ESC or Ctrl+Shift+D stops it at any time, even with the pause on.
 
-    ; --- BA Custom Products ---
-    Gui, Main:Add, Text, xm y+16 w384 0x10                          ; etched separator
+    ; --- BA Custom Products, along the bottom, under the taller column ---
+    ; Positions read back from Windows are in its pixels; the ones given to Gui are
+    ; before scaling. The first label sits at the top margin (12), which gives the ratio.
+    GuiControlGet, gT, Main:Pos, SetupTop
+    gF := (gTY > 0) ? gTY / 12 : 1
+    GuiControlGet, gL, Main:Pos, BannerMon
+    GuiControlGet, gR, Main:Pos, SetupNote
+    gB := Round(Max(gLY + gLH, gRY + gRH) / gF) + 14
+    Gui, Main:Add, Text, xm y%gB% w796 0x10                          ; etched separator
     if FileExist(LogoBlack) {
-        Gui, Main:Add, Picture, xm y+12 w150 h75, %LogoBlack%
-        if FileExist(QrImg)
-            Gui, Main:Add, Picture, xm+300 yp w84 h84, %QrImg%
+        Gui, Main:Add, Picture, xm y+12 w150 h75 Section, %LogoBlack%
         Gui, Main:Font, s9 Norm cBlack
-        Gui, Main:Add, Text, xm y+12 w280, Booking systems, sim control hardware, and automation for golf simulators.
+        Gui, Main:Add, Text, xs+170 ys w500, Booking systems, sim control hardware, and automation for golf simulators.
         Gui, Main:Font, s9 Bold
-        Gui, Main:Add, Text, xm y+10 w280, Enjoying this free tool?
+        Gui, Main:Add, Text, xs+170 y+8 w500, Enjoying this free tool?
         Gui, Main:Font, s9 Norm
-        Gui, Main:Add, Text, xm y+4 w280, Support us by grabbing a control box or one of our other golf sim products.
-        Gui, Main:Add, Link, xm y+6 w280, <a href="https://www.bacustomproducts.com">www.bacustomproducts.com</a> - control boxes and more
+        Gui, Main:Add, Text, xs+170 y+4 w500, Support us by grabbing a control box or one of our other golf sim products.
+        Gui, Main:Add, Link, xs+170 y+6 w500, <a href="https://www.bacustomproducts.com">www.bacustomproducts.com</a> - control boxes and more
+        if FileExist(QrImg)
+            Gui, Main:Add, Picture, xs+712 ys w84 h84, %QrImg%
     } else {
         Gui, Main:Font, s13 Bold cBlack
-        Gui, Main:Add, Text, xm y+14, BA Custom Products
+        Gui, Main:Add, Text, xm y+14 Section, BA Custom Products
         Gui, Main:Font, s9 Italic cGray
         Gui, Main:Add, Text, xm y+2, We Make Stuff Exist
         Gui, Main:Font, s9 Norm cBlack
         Gui, Main:Add, Text, xm y+10 w384, We build and share tools for golf simulator operators - this unattended startup tool is one of them, free to use and free to pass along.
         Gui, Main:Font, s9 Bold cBlack
-        Gui, Main:Add, Text, xm y+12 w384, What we make:
+        Gui, Main:Add, Text, xs+412 ys w384, What we make:
         Gui, Main:Font, s9 Norm cBlack
-        Gui, Main:Add, Text, xm y+5 w384, - Control boxes - physical button panels wired to drive your sim software
-        Gui, Main:Add, Text, xm y+5 w384, - Booking systems - reservations and payments on your own branded site
-        Gui, Main:Add, Text, xm y+5 w384, - Automation and shop tools - startup, screen control, and day-to-day helpers
+        Gui, Main:Add, Text, xs+412 y+5 w384, - Control boxes - physical button panels wired to drive your sim software
+        Gui, Main:Add, Text, xs+412 y+5 w384, - Booking systems - reservations and payments on your own branded site
+        Gui, Main:Add, Text, xs+412 y+5 w384, - Automation and shop tools - startup, screen control, and day-to-day helpers
         Gui, Main:Font, s9 Bold cBlack
-        Gui, Main:Add, Text, xm y+12 w384, Enjoying this free tool?
+        Gui, Main:Add, Text, xs+412 y+12 w384, Enjoying this free tool?
         Gui, Main:Font, s9 Norm cBlack
-        Gui, Main:Add, Text, xm y+4 w384, Support us by grabbing a control box or one of our other products at:
+        Gui, Main:Add, Text, xs+412 y+4 w384, Support us by grabbing a control box or one of our other products at:
         Gui, Main:Font, s10 Bold cBlack
-        Gui, Main:Add, Link, xm y+4 w384, <a href="https://www.bacustomproducts.com">www.bacustomproducts.com</a>
+        Gui, Main:Add, Link, xs+412 y+4 w384, <a href="https://www.bacustomproducts.com">www.bacustomproducts.com</a>
         Gui, Main:Font, s9 Norm
     }
 
     Gui, Main:Show
+return
+
+; HELP FROM AN AI CHAT. Copies a ready message: the guide's link, the code's
+; link, this version and Windows. The same guide is installed next to the
+; program (ASK-AI.md) for a chat that cannot open links: it can be attached.
+BtnAskAI:
+    guide := A_ScriptDir "\ASK-AI.md"
+    Clipboard := "Read this guide: https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ASK-AI.md`r`n"
+        . "The program's code is here if you need it: https://raw.githubusercontent.com/DiyGolfGuy/Protee-VX-Gspro-Smart-Start-up/main/ProTeeAutoStart.ahk`r`n"
+        . "I have ProTee AutoStart " gVersion " on Windows " A_OSVersion ". Help me with it on my golf sim PC. Go one small step at a time,"
+        . " tell me exactly where to click, and wait for me to say what I see before the next step.`r`n"
+    if FileExist(guide) {
+        MsgBox, 0x44, ProTee Auto-Start, % "A message for your AI chat (ChatGPT, Claude, Gemini, Copilot...) is copied. Paste it into a new chat (Ctrl+V) and say what you need.`n`n"
+            . "If your AI cannot open links, attach the guide file instead. Open the folder with the guide file (ASK-AI.md) now?"
+        IfMsgBox, Yes
+            Run, % "explorer.exe /select,""" guide """"
+    } else
+        MsgBox, 0x40, ProTee Auto-Start, % "A message for your AI chat (ChatGPT, Claude, Gemini, Copilot...) is copied. Paste it into a new chat (Ctrl+V) and say what you need.`n`n"
+            . "If your AI cannot open links, download ASK-AI.md from the GitHub page and attach it."
 return
 
 BtnSave:
@@ -3612,6 +4053,7 @@ LoadSettings() {
     IniRead, WarnRestartSec,    %IniFile%, Timing, WarnRestartSec, 20
     IniRead, GSProWaitSec,      %IniFile%, Timing, GSProWaitSec, 180
     IniRead, FailurePictures,   %IniFile%, Recovery, FailurePictures, 1
+    IniRead, PassKeys,          %IniFile%, Options, PassKeys
     if ConnectWaitSec is not integer
         ConnectWaitSec := 120
     if (ConnectWaitSec < 20)
@@ -3632,7 +4074,7 @@ LoadSettings() {
     if (GSProWaitSec < 60 || GSProWaitSec > 600)
         GSProWaitSec := 180
     FailurePictures := (FailurePictures = 0) ? 0 : 1
-    for i, v in ["ShellyIP", "ShellyGen", "ProfileName", "ProTeeTitle", "AlertURL"]
+    for i, v in ["ShellyIP", "ShellyGen", "ProfileName", "ProTeeTitle", "AlertURL", "PassKeys"]
         if (%v% = "ERROR")
             %v% := ""
 }
@@ -3663,6 +4105,7 @@ WriteAllSettings() {
     IniWrite, %WarnRestartSec%,    %IniFile%, Timing, WarnRestartSec
     IniWrite, %GSProWaitSec%,      %IniFile%, Timing, GSProWaitSec
     IniWrite, %FailurePictures%,   %IniFile%, Recovery, FailurePictures
+    IniWrite, %PassKeys%,          %IniFile%, Options, PassKeys
     IniWrite, 1,                   %IniFile%, State, Configured
 }
 
@@ -3738,11 +4181,13 @@ HStringText(h) {
 }
 
 ocr_words(file) {
+    global gOcrMax
     static OcrEngineStatics, OcrEngine, MaxDimension, BitmapDecoderStatics
     if (OcrEngineStatics = "") {
         CreateClass("Windows.Graphics.Imaging.BitmapDecoder", IBitmapDecoderStatics := "{438CCB26-BCEF-4E95-BAD6-23A822E58D01}", BitmapDecoderStatics)
         CreateClass("Windows.Media.Ocr.OcrEngine", IOcrEngineStatics := "{5BFFA85A-3384-3540-9940-699120D428A8}", OcrEngineStatics)
         DllCall(NumGet(NumGet(OcrEngineStatics + 0) + 6 * A_PtrSize), "ptr", OcrEngineStatics, "uint*", MaxDimension)   ; MaxImageDimension
+        gOcrMax := MaxDimension                 ; the enlarged reads keep under it (ProTeeTopBand)
         DllCall(NumGet(NumGet(OcrEngineStatics + 0) + 10 * A_PtrSize), "ptr", OcrEngineStatics, "ptr*", OcrEngine)      ; TryCreateFromUserProfileLanguages
         if (OcrEngine = 0) {
             LockInput(false)
